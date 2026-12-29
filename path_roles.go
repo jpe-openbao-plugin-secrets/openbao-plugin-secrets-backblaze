@@ -199,13 +199,14 @@ func (b *backblazeB2Backend) pathRoleWrite(ctx context.Context, req *logical.Req
 			nv = strings.TrimSpace(v.(string))
 		}
 
+		if ok && nv == "" && key != "key_name_prefix" {
+			return logical.ErrorResponse("%s must not be blank: the key would reach more than was asked for", key), nil
+		}
+
 		switch key {
 		case "name_prefix":
 			r.NamePrefix = nv
 		case "bucket_name":
-			if ok && nv == "" {
-				return logical.ErrorResponse("bucket_name must not be blank: a key without a bucket reaches all buckets"), nil
-			}
 			r.BucketName = nv
 		case "key_name_prefix":
 			r.KeyNamePrefix = nv

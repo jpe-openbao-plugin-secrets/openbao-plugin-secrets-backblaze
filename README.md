@@ -50,7 +50,7 @@ bao read backblaze/creds/reader
 | --- | --- |
 | `capabilities` | Backblaze capabilities, separated by commas; required |
 | `bucket_name` | Limits the key to one bucket; leave it out for all buckets, a blank name is refused |
-| `name_prefix` | Limits the key to file names with this prefix; needs `bucket_name` |
+| `name_prefix` | Limits the key to file names with this prefix; needs `bucket_name`, a blank prefix is refused |
 | `key_name_prefix` | Start of the key's name, `vault-` by default |
 | `ttl`, `max_ttl` | Lease times, below the maximum of the mount |
 

@@ -323,12 +323,17 @@ func TestOnlyTheActiveNodeMakesKeys(t *testing.T) {
 	}
 }
 
-func TestBlankBucketNameIsRefused(t *testing.T) {
+func TestBlankLimitsAreRefused(t *testing.T) {
 	fake, do, _ := newFakeEnv(t)
-	for _, name := range []string{"", " "} {
-		resp, err := do(logical.CreateOperation, "roles/blank", map[string]any{"capabilities": "readFiles", "bucket_name": name})
-		require.NoError(t, err)
-		require.True(t, resp.IsError(), "bucket_name %q was accepted", name)
+	for _, field := range []string{"bucket_name", "name_prefix"} {
+		for _, blank := range []string{"", " "} {
+			data := map[string]any{"capabilities": "readFiles", "bucket_name": "example-bucket"}
+			data[field] = blank
+			resp, err := do(logical.CreateOperation, "roles/blank", data)
+			require.NoError(t, err)
+			require.True(t, resp.IsError(), "%s %q was accepted", field, blank)
+			require.ErrorContains(t, resp.Error(), field)
+		}
 	}
 	_, err := do(logical.ReadOperation, "creds/blank", nil)
 	require.Error(t, err)
