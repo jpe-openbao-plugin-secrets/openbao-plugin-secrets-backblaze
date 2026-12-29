@@ -6,7 +6,8 @@ OpenBao secrets engine that issues short-lived Backblaze B2 application keys.
 [![License](https://img.shields.io/badge/license-BSD--3--Clause-blue)](LICENSE)
 
 This is a fork of [Boostport/vault-plugin-secrets-backblazeb2](https://github.com/Boostport/vault-plugin-secrets-backblazeb2),
-which grew out of Thomas L. Kula's engine. It keeps the upstream history and the [BSD 3-Clause licence](LICENSE).
+which grew out of Thomas L. Kula's engine. It starts from upstream v0.2.0
+(`877c649`) and keeps the [BSD 3-Clause licence](LICENSE).
 
 ## Installation
 
@@ -65,7 +66,7 @@ Do not set `B2_LOG_LEVEL` for the plugin: from level 2 the Backblaze client logs
 ## Contributing
 
 Run `go vet ./...` and `go test -race ./...`. The tests use a local stand-in for Backblaze and need no account. The engine
-is not tested against Backblaze itself. Keep one commit per change, so newer upstream versions merge easily.
+is not tested against Backblaze itself. Keep the difference from upstream small, so its newer versions are easy to take over.
 
 ## License
 
