@@ -8,8 +8,8 @@ import (
 	"sync"
 
 	b2client "github.com/Backblaze/blazer/b2"
-	"github.com/hashicorp/vault/sdk/framework"
-	"github.com/hashicorp/vault/sdk/logical"
+	"github.com/openbao/openbao/sdk/v2/framework"
+	"github.com/openbao/openbao/sdk/v2/logical"
 )
 
 type backblazeB2Backend struct {
@@ -43,7 +43,7 @@ func backend(version string) *backblazeB2Backend {
 		PathsSpecial: &logical.Paths{
 			SealWrapStorage: []string{
 				"config",
-				"role/*",
+				"roles/*",
 			},
 		},
 		Paths: []*framework.Path{
