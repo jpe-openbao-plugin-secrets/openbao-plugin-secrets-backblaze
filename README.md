@@ -54,8 +54,9 @@ bao read backblaze/creds/reader
 | `key_name_prefix` | Start of the key's name, `vault-` by default |
 | `ttl`, `max_ttl` | Lease times, below the maximum of the mount |
 
-A role can hold any capability, `writeKeys` included. Give the right to write `config` and `roles/*` to administrators
-only, and give everybody else `creds/<name>`.
+`writeKeys` [grants full access to the Backblaze B2 account](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities).
+So the engine's key, and every key of a role with `writeKeys`, is as strong as the account. Give the right to write `config`
+and `roles/*` to administrators only, and give everybody else `creds/<name>`.
 
 Backblaze gets an expiry with every key: the maximum lease time of the mount, or `max_ttl` when that is shorter. So a key
 ends there even when OpenBao cannot delete it. A lease whose key is already gone ends without an error.
