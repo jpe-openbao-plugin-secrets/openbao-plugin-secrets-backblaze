@@ -1,0 +1,155 @@
+package vault_plugin_secrets_backblazeb2
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path"
+	"sort"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/vault/sdk/logical"
+	"github.com/stretchr/testify/require"
+)
+
+const testMaxLease = 24 * time.Hour
+
+type fakeKey struct {
+	ID           string   `json:"applicationKeyId"`
+	Secret       string   `json:"applicationKey,omitempty"`
+	Name         string   `json:"keyName"`
+	Capabilities []string `json:"capabilities"`
+	Valid        int      `json:"validDurationInSeconds,omitempty"`
+}
+
+// fakeB2 answers the key calls of the Backblaze API and keeps its keys in memory.
+type fakeB2 struct {
+	keys      map[string]fakeKey
+	made      int
+	rejectNew bool // refuse the login of every key made after the first one
+	failOnce  map[string]int
+}
+
+func (f *fakeB2) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	f.serve(w, r)
+	resp := w.Result()
+	resp.Request = r
+	return resp, nil
+}
+
+func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
+	call := path.Base(r.URL.Path)
+	fail := func(status int, code string) {
+		w.WriteHeader(status)
+		fmt.Fprintf(w, `{"status":%d,"code":%q,"message":%q}`, status, code, code)
+	}
+	if status, ok := f.failOnce[call]; ok {
+		delete(f.failOnce, call)
+		if status == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "1")
+		}
+		fail(status, "fails_once")
+		return
+	}
+
+	var in struct {
+		fakeKey
+		Start string `json:"startApplicationKeyId"`
+		Max   int    `json:"maxKeyCount"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&in)
+	}
+	out := func(v any) { _ = json.NewEncoder(w).Encode(v) }
+
+	switch call {
+	case "b2_authorize_account":
+		id, secret, _ := r.BasicAuth()
+		if k, ok := f.keys[id]; !ok || k.Secret != secret || (f.rejectNew && id != "key-000") {
+			fail(http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		out(map[string]any{"accountId": "account", "authorizationToken": "token", "apiInfo": map[string]any{
+			"storageApi": map[string]any{"apiUrl": "https://b2.invalid", "downloadUrl": "https://b2.invalid"}}})
+	case "b2_create_key":
+		f.made++
+		k := in.fakeKey
+		k.ID, k.Secret = fmt.Sprintf("key-%03d", f.made), fmt.Sprintf("secret-%03d", f.made)
+		f.keys[k.ID] = k
+		out(k)
+	case "b2_list_keys":
+		// Like Backblaze: sorted by id, from the start id on, or from the next one when it is gone.
+		found := []fakeKey{}
+		for id, k := range f.keys {
+			if id >= in.Start {
+				k.Secret = ""
+				found = append(found, k)
+			}
+		}
+		sort.Slice(found, func(i, j int) bool { return found[i].ID < found[j].ID })
+		next := ""
+		if len(found) > in.Max {
+			next, found = found[in.Max].ID, found[:in.Max]
+		}
+		out(map[string]any{"keys": found, "nextApplicationKeyId": next})
+	case "b2_delete_key":
+		if _, ok := f.keys[in.ID]; !ok {
+			fail(http.StatusBadRequest, "bad_request")
+			return
+		}
+		delete(f.keys, in.ID)
+		out(map[string]any{})
+	default:
+		fail(http.StatusNotFound, "not_found")
+	}
+}
+
+// newFakeEnv gives a configured backend whose requests all end in a fakeB2.
+func newFakeEnv(t *testing.T) (*fakeB2, func(op logical.Operation, path string, data map[string]any) (*logical.Response, error), *testCloudEnv) {
+	t.Helper()
+	fake := &fakeB2{
+		keys:     map[string]fakeKey{"key-000": {ID: "key-000", Secret: "secret-000", Name: "engine"}},
+		failOnce: map[string]int{},
+	}
+	real := http.DefaultTransport
+	http.DefaultTransport = fake
+	t.Cleanup(func() { http.DefaultTransport = real })
+
+	b, err := Factory("test")(context.Background(), &logical.BackendConfig{
+		System: &logical.StaticSystemView{DefaultLeaseTTLVal: time.Hour, MaxLeaseTTLVal: testMaxLease},
+	})
+	require.NoError(t, err)
+	env := &testCloudEnv{
+		ApplicationKeyID: "key-000", ApplicationKey: "secret-000",
+		Backend: b, Context: context.Background(), Storage: &logical.InmemStorage{},
+	}
+	env.AddConfig(t)
+	env.AddRole(t)
+	return fake, func(op logical.Operation, path string, data map[string]any) (*logical.Response, error) {
+		return b.HandleRequest(env.Context, &logical.Request{Operation: op, Path: path, Storage: env.Storage, Data: data})
+	}, env
+}
+
+func TestKeyExpiresAtBackblaze(t *testing.T) {
+	for name, tc := range map[string]struct {
+		maxTTL int
+		want   time.Duration
+	}{
+		"mount limit without a role limit": {0, testMaxLease},
+		"shorter role limit":               {3600, time.Hour},
+		"longer role limit":                {7 * 86400, testMaxLease},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake, do, _ := newFakeEnv(t)
+			_, err := do(logical.UpdateOperation, "roles/test-role", map[string]any{"max_ttl": tc.maxTTL})
+			require.NoError(t, err)
+			resp, err := do(logical.ReadOperation, "creds/test-role", nil)
+			require.NoError(t, err)
+			require.Equal(t, int(tc.want.Seconds()), fake.keys[resp.Data["application_key_id"].(string)].Valid)
+		})
+	}
+}

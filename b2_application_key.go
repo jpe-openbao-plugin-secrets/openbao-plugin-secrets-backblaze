@@ -44,6 +44,13 @@ func (b *backblazeB2Backend) b2ApplicationKeyCreate(ctx context.Context, s logic
 	// Set capabilities
 	keyOpts = append(keyOpts, b2client.Capabilities(role.Capabilities...))
 
+	// Let the key expire at Backblaze after the longest life its lease can have
+	lifetime := b.System().MaxLeaseTTL()
+	if role.MaxTTL > 0 && role.MaxTTL < lifetime {
+		lifetime = role.MaxTTL
+	}
+	keyOpts = append(keyOpts, b2client.Lifetime(lifetime))
+
 	// If bucketName is set, look up the bucket and create that way.
 	// Else, create the key directly. This is how Blazer does it.
 	if role.BucketName != "" {
