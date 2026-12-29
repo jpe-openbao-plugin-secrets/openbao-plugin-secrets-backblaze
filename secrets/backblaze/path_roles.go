@@ -45,10 +45,20 @@ func (b *backblazeB2Backend) pathRoles() *framework.Path {
 	return &framework.Path{
 		Pattern:         "roles/?",
 		HelpSynopsis:    "List configured roles.",
-		HelpDescription: "List configured role names and return them in the keys field. No input fields are required.",
+		HelpDescription: "List configured role names. The optional after cursor starts after a name, and the optional limit caps how many names are returned in keys.",
 		DisplayAttrs: &framework.DisplayAttributes{
 			OperationPrefix: "backblaze",
 			OperationSuffix: "roles",
+		},
+		Fields: map[string]*framework.FieldSchema{
+			"after": {
+				Type:        framework.TypeString,
+				Description: "Name after which the list starts",
+			},
+			"limit": {
+				Type:        framework.TypeInt,
+				Description: "How many names at most, all if not set",
+			},
 		},
 
 		Operations: map[logical.Operation]framework.OperationHandler{
@@ -72,8 +82,14 @@ func (b *backblazeB2Backend) pathRoles() *framework.Path {
 }
 
 // pathRolesList lists the currently defined roles
-func (b *backblazeB2Backend) pathRolesList(ctx context.Context, req *logical.Request, _ *framework.FieldData) (*logical.Response, error) {
-	roles, err := req.Storage.List(ctx, "roles/")
+func (b *backblazeB2Backend) pathRolesList(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+	after := d.Get("after").(string)
+	limit := d.Get("limit").(int)
+	if limit <= 0 {
+		limit = -1
+	}
+
+	roles, err := req.Storage.ListPage(ctx, "roles/", after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("unable to retrieve list of roles: %w", err)
 	}
