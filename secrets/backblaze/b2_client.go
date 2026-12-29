@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	b2client "github.com/Backblaze/blazer/b2"
-	"github.com/hashicorp/vault/sdk/logical"
+	"github.com/openbao/openbao/sdk/v2/logical"
 )
 
 // Call this to set a new b2client in the backend. The caller holds b.lock.

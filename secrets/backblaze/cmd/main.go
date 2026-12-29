@@ -3,10 +3,10 @@ package main
 import (
 	"os"
 
-	"github.com/Boostport/vault-plugin-secrets-backblazeb2/secrets/backblaze"
 	"github.com/hashicorp/go-hclog"
-	"github.com/hashicorp/vault/api"
-	"github.com/hashicorp/vault/sdk/plugin"
+	"github.com/jpe-openbao-plugin-secrets/openbao-plugin-secrets-backblaze/secrets/backblaze"
+	"github.com/openbao/openbao/api/v2"
+	"github.com/openbao/openbao/sdk/v2/plugin"
 )
 
 var version = ""
@@ -19,7 +19,7 @@ func main() {
 	tlsConfig := apiClientMeta.GetTLSConfig()
 	tlsProviderFunc := api.VaultPluginTLSProvider(tlsConfig)
 
-	err := plugin.Serve(&plugin.ServeOpts{
+	err := plugin.ServeMultiplex(&plugin.ServeOpts{
 		BackendFactoryFunc: backblaze.Factory(version),
 		TLSProviderFunc:    tlsProviderFunc,
 	})
