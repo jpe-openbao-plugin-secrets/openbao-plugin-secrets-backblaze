@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"uuid"
 
 	"github.com/openbao/openbao/sdk/v2/framework"
@@ -15,8 +16,13 @@ import (
 // Define the R functions for the keys path
 func (b *backblazeB2Backend) pathCredentials() *framework.Path {
 	return &framework.Path{
-		Pattern:      "creds/" + framework.GenericNameRegex("role"),
-		HelpSynopsis: "Provision an application key for this role.",
+		Pattern:         "creds/" + framework.GenericNameRegex("role"),
+		HelpSynopsis:    "Provision an application key for this role.",
+		HelpDescription: "Create a Backblaze B2 application key from a saved role and return its id and secret as a lease. It needs a configured provider login and a role with capabilities.",
+		DisplayAttrs: &framework.DisplayAttributes{
+			OperationPrefix: "backblaze",
+			OperationSuffix: "credentials",
+		},
 		Fields: map[string]*framework.FieldSchema{
 			"role": {
 				Type:        framework.TypeString,
@@ -26,6 +32,25 @@ func (b *backblazeB2Backend) pathCredentials() *framework.Path {
 		Operations: map[logical.Operation]framework.OperationHandler{
 			logical.ReadOperation: &framework.PathOperation{
 				Callback: b.pathKeyRead,
+				Summary:  "Issue a Backblaze B2 application key.",
+				DisplayAttrs: &framework.DisplayAttributes{
+					OperationVerb: "issue",
+				},
+				Responses: map[int][]framework.Response{
+					http.StatusOK: {{
+						Description: "The leased application key.",
+						Fields: map[string]*framework.FieldSchema{
+							"application_key_id": {Type: framework.TypeString, Description: "Backblaze B2 application key id"},
+							"application_key": {
+								Type:        framework.TypeString,
+								Description: "Backblaze B2 application key secret",
+								DisplayAttrs: &framework.DisplayAttributes{
+									Sensitive: true,
+								},
+							},
+						},
+					}},
+				},
 				// Only the active node can store what the provider hands out.
 				ForwardPerformanceStandby:   true,
 				ForwardPerformanceSecondary: true,

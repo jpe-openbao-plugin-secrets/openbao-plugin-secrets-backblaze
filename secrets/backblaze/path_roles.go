@@ -5,6 +5,7 @@ package backblaze
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -42,12 +43,29 @@ type backblazeB2RoleEntry struct {
 // List the defined roles
 func (b *backblazeB2Backend) pathRoles() *framework.Path {
 	return &framework.Path{
-		Pattern:      "roles/?",
-		HelpSynopsis: "List configured roles.",
+		Pattern:         "roles/?",
+		HelpSynopsis:    "List configured roles.",
+		HelpDescription: "List configured role names and return them in the keys field. No input fields are required.",
+		DisplayAttrs: &framework.DisplayAttributes{
+			OperationPrefix: "backblaze",
+			OperationSuffix: "roles",
+		},
 
 		Operations: map[logical.Operation]framework.OperationHandler{
 			logical.ListOperation: &framework.PathOperation{
 				Callback: b.pathRolesList,
+				Summary:  "List Backblaze B2 roles.",
+				DisplayAttrs: &framework.DisplayAttributes{
+					OperationVerb: "list",
+				},
+				Responses: map[int][]framework.Response{
+					http.StatusOK: {{
+						Description: "The role names in this page.",
+						Fields: map[string]*framework.FieldSchema{
+							"keys": {Type: framework.TypeCommaStringSlice, Description: "Role names"},
+						},
+					}},
+				},
 			},
 		},
 	}
@@ -68,7 +86,11 @@ func (b *backblazeB2Backend) pathRolesCRUD() *framework.Path {
 	return &framework.Path{
 		Pattern:         "roles/" + framework.GenericNameRegex("role"),
 		HelpSynopsis:    "Configure a Backblaze B2 role.",
-		HelpDescription: "Use this endpoint to set the polices for generated keys in this role.",
+		HelpDescription: "Store the capabilities and restrictions used when issuing keys for a role. Creation requires capabilities, and reads return the saved role settings.",
+		DisplayAttrs: &framework.DisplayAttributes{
+			OperationPrefix: "backblaze",
+			OperationSuffix: "role",
+		},
 
 		Fields: map[string]*framework.FieldSchema{
 			"role": {
@@ -112,15 +134,54 @@ func (b *backblazeB2Backend) pathRolesCRUD() *framework.Path {
 		Operations: map[logical.Operation]framework.OperationHandler{
 			logical.CreateOperation: &framework.PathOperation{
 				Callback: b.pathRoleWrite,
+				Summary:  "Create a Backblaze B2 role.",
+				DisplayAttrs: &framework.DisplayAttributes{
+					OperationVerb: "create",
+				},
+				Responses: map[int][]framework.Response{
+					http.StatusNoContent: {{Description: "The role was created."}},
+				},
 			},
 			logical.ReadOperation: &framework.PathOperation{
 				Callback: b.pathRoleRead,
+				Summary:  "Read a Backblaze B2 role.",
+				DisplayAttrs: &framework.DisplayAttributes{
+					OperationVerb: "read",
+				},
+				Responses: map[int][]framework.Response{
+					http.StatusOK: {{
+						Description: "The saved role settings.",
+						Fields: map[string]*framework.FieldSchema{
+							"key_name_prefix": {Type: framework.TypeString, Description: "Prefix for generated key names"},
+							"capabilities":    {Type: framework.TypeCommaStringSlice, Description: "Capabilities granted to generated keys"},
+							"bucket_name":     {Type: framework.TypeString, Description: "Optional restricted bucket name"},
+							"name_prefix":     {Type: framework.TypeString, Description: "Optional restricted file name prefix"},
+							"ttl":             {Type: framework.TypeDurationSecond, Description: "Default lease duration in seconds"},
+							"max_ttl":          {Type: framework.TypeDurationSecond, Description: "Maximum lease duration in seconds"},
+						},
+					}},
+					http.StatusNoContent: {{Description: "The role does not exist."}},
+				},
 			},
 			logical.UpdateOperation: &framework.PathOperation{
 				Callback: b.pathRoleWrite,
+				Summary:  "Update a Backblaze B2 role.",
+				DisplayAttrs: &framework.DisplayAttributes{
+					OperationVerb: "update",
+				},
+				Responses: map[int][]framework.Response{
+					http.StatusNoContent: {{Description: "The role was updated."}},
+				},
 			},
 			logical.DeleteOperation: &framework.PathOperation{
 				Callback: b.pathRoleDelete,
+				Summary:  "Delete a Backblaze B2 role.",
+				DisplayAttrs: &framework.DisplayAttributes{
+					OperationVerb: "delete",
+				},
+				Responses: map[int][]framework.Response{
+					http.StatusNoContent: {{Description: "The role was deleted."}},
+				},
 			},
 		},
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/openbao/openbao/sdk/v2/framework"
 	"github.com/openbao/openbao/sdk/v2/logical"
@@ -23,7 +24,11 @@ func (b *backblazeB2Backend) pathConfigCRUD() *framework.Path {
 	return &framework.Path{
 		Pattern:         "config",
 		HelpSynopsis:    "Configure the Backblaze B2 connection.",
-		HelpDescription: "Use this endpoint to set the Backblaze B2 key id and key.",
+		HelpDescription: "Store the Backblaze B2 application key id and secret. Both values are required; reads return only the key id.",
+		DisplayAttrs: &framework.DisplayAttributes{
+			OperationPrefix: "backblaze",
+			OperationSuffix: "configuration",
+		},
 
 		Fields: map[string]*framework.FieldSchema{
 			"application_key_id": {
@@ -49,15 +54,49 @@ func (b *backblazeB2Backend) pathConfigCRUD() *framework.Path {
 		Operations: map[logical.Operation]framework.OperationHandler{
 			logical.ReadOperation: &framework.PathOperation{
 				Callback: b.pathConfigRead,
+				Summary:  "Read the Backblaze B2 configuration.",
+				DisplayAttrs: &framework.DisplayAttributes{
+					OperationVerb: "read",
+				},
+				Responses: map[int][]framework.Response{
+					http.StatusOK: {{
+						Description: "The configured application key id.",
+						Fields: map[string]*framework.FieldSchema{
+							"application_key_id": {Type: framework.TypeString, Description: "Backblaze B2 application key id"},
+						},
+					}},
+					http.StatusNoContent: {{Description: "No configuration is stored."}},
+				},
 			},
 			logical.CreateOperation: &framework.PathOperation{
 				Callback: b.pathConfigWrite,
+				Summary:  "Create the Backblaze B2 configuration.",
+				DisplayAttrs: &framework.DisplayAttributes{
+					OperationVerb: "create",
+				},
+				Responses: map[int][]framework.Response{
+					http.StatusNoContent: {{Description: "The configuration was created."}},
+				},
 			},
 			logical.UpdateOperation: &framework.PathOperation{
 				Callback: b.pathConfigWrite,
+				Summary:  "Update the Backblaze B2 configuration.",
+				DisplayAttrs: &framework.DisplayAttributes{
+					OperationVerb: "update",
+				},
+				Responses: map[int][]framework.Response{
+					http.StatusNoContent: {{Description: "The configuration was updated."}},
+				},
 			},
 			logical.DeleteOperation: &framework.PathOperation{
 				Callback: b.pathConfigDelete,
+				Summary:  "Delete the Backblaze B2 configuration.",
+				DisplayAttrs: &framework.DisplayAttributes{
+					OperationVerb: "delete",
+				},
+				Responses: map[int][]framework.Response{
+					http.StatusNoContent: {{Description: "The configuration was deleted."}},
+				},
 			},
 		},
 		ExistenceCheck: b.pathConfigExistenceCheck,

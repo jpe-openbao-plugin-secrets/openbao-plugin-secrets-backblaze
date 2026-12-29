@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 
 	b2client "github.com/Backblaze/blazer/b2"
 	"github.com/openbao/openbao/sdk/v2/framework"
@@ -17,11 +18,22 @@ import (
 func (b *backblazeB2Backend) pathConfigRotate() *framework.Path {
 	return &framework.Path{
 		Pattern:         "config/rotate-root",
-		HelpSynopsis:    "Use the existing application key to generate a set a new application key",
-		HelpDescription: "Use this endpoint to use the current application key to generate a new application key, and use that",
+		HelpSynopsis:    "Rotate the Backblaze B2 application key.",
+		HelpDescription: "Replace the configured Backblaze B2 application key with a verified successor and delete the old key. It needs an account-wide key with listKeys, writeKeys, and deleteKeys capabilities, and returns no fields.",
+		DisplayAttrs: &framework.DisplayAttributes{
+			OperationPrefix: "backblaze",
+			OperationSuffix: "root-key",
+		},
 		Operations: map[logical.Operation]framework.OperationHandler{
 			logical.UpdateOperation: &framework.PathOperation{
 				Callback: b.pathConfigRotateRootUpdate,
+				Summary:  "Rotate the configured Backblaze B2 application key.",
+				DisplayAttrs: &framework.DisplayAttributes{
+					OperationVerb: "rotate",
+				},
+				Responses: map[int][]framework.Response{
+					http.StatusNoContent: {{Description: "The configured key was replaced."}},
+				},
 				// Only the active node can store what the provider hands out.
 				ForwardPerformanceStandby:   true,
 				ForwardPerformanceSecondary: true,
