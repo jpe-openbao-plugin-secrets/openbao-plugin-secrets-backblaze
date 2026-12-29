@@ -2,7 +2,9 @@ package vault_plugin_secrets_backblazeb2
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 
 	b2client "github.com/Backblaze/blazer/b2"
 	"github.com/hashicorp/vault/sdk/framework"
@@ -43,7 +45,7 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 
 	// Look up the old key to get the key name
 	oldKeys, _, err := b.client.ListKeys(ctx, 1, oldApplicationKeyId)
-	if err != nil {
+	if err != nil && !errors.Is(err, io.EOF) { // io.EOF comes along with the last key
 		b.Logger().Error("Error looking up previous application key", "error", err)
 		return nil, fmt.Errorf("failed to look up previous application key: %w", err)
 	}

@@ -184,3 +184,29 @@ func TestRevoke(t *testing.T) {
 		})
 	}
 }
+
+func TestRotateRoot(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before func(*fakeB2)
+		wantID string
+	}{
+		"new key replaces the old one": {func(*fakeB2) {}, "key-001"},
+		"new key cannot be made":       {func(f *fakeB2) { f.failOnce["b2_create_key"] = http.StatusBadRequest }, "key-000"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake, do, _ := newFakeEnv(t)
+			tc.before(fake)
+			_, err := do(logical.UpdateOperation, "config/rotate-root", nil)
+			require.Equal(t, tc.wantID == "key-000", err != nil, "error: %v", err)
+			require.Len(t, fake.keys, 1)
+			require.Contains(t, fake.keys, tc.wantID)
+
+			fake.rejectNew = false
+			resp, err := do(logical.ReadOperation, "config", nil)
+			require.NoError(t, err)
+			require.Equal(t, map[string]any{"application_key_id": tc.wantID}, resp.Data)
+			_, err = do(logical.ReadOperation, "creds/test-role", nil)
+			require.NoError(t, err)
+		})
+	}
+}
