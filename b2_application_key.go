@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	b2client "github.com/Backblaze/blazer/b2"
 	"github.com/hashicorp/vault/sdk/framework"
@@ -99,8 +100,9 @@ func (b *backblazeB2Backend) b2ApplicationKeyRevoke(ctx context.Context, req *lo
 
 	// Find key
 	var applicationKey *b2client.Key
+	// ListKeys gives io.EOF along with the last key of the account, and alone when there is none
 	keys, _, err := client.ListKeys(ctx, 1, applicationKeyId)
-	if err != nil {
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
 
@@ -113,7 +115,8 @@ func (b *backblazeB2Backend) b2ApplicationKeyRevoke(ctx context.Context, req *lo
 	}
 
 	if applicationKey == nil {
-		return nil, fmt.Errorf("cannot find key in b2")
+		// It expired or somebody deleted it: the lease has nothing left to end
+		return nil, nil
 	}
 
 	if err := applicationKey.Delete(ctx); err != nil {

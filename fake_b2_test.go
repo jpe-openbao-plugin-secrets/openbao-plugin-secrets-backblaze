@@ -153,3 +153,34 @@ func TestKeyExpiresAtBackblaze(t *testing.T) {
 		})
 	}
 }
+
+func TestRevoke(t *testing.T) {
+	for name, tc := range map[string]struct {
+		before func(*fakeB2, string)
+		fails  bool
+	}{
+		"last key of the account":   {before: func(*fakeB2, string) {}},
+		"key already gone":          {before: func(f *fakeB2, id string) { delete(f.keys, id) }},
+		"expired login":             {before: func(f *fakeB2, _ string) { f.failOnce["b2_list_keys"] = http.StatusUnauthorized }},
+		"too many requests":         {before: func(f *fakeB2, _ string) { f.failOnce["b2_delete_key"] = http.StatusTooManyRequests }},
+		"other error is not hidden": {before: func(f *fakeB2, _ string) { f.failOnce["b2_list_keys"] = http.StatusBadRequest }, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake, do, env := newFakeEnv(t)
+			resp, err := do(logical.ReadOperation, "creds/test-role", nil)
+			require.NoError(t, err)
+			id := resp.Data["application_key_id"].(string)
+			tc.before(fake, id)
+			_, err = env.Backend.HandleRequest(env.Context, &logical.Request{
+				Operation: logical.RevokeOperation, Storage: env.Storage, Secret: resp.Secret,
+			})
+			if tc.fails {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.NotContains(t, fake.keys, id)
+			require.Contains(t, fake.keys, "key-000")
+		})
+	}
+}
