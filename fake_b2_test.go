@@ -3,7 +3,9 @@ package vault_plugin_secrets_backblazeb2
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path"
@@ -261,4 +263,38 @@ func TestRotateRootRefusesTheMasterKey(t *testing.T) {
 	_, err = do(logical.UpdateOperation, "config/rotate-root", nil)
 	require.ErrorContains(t, err, "application key")
 	require.Equal(t, 1, fake.made)
+}
+
+// brokenStorage refuses every write. With late set, the write arrives all the same.
+type brokenStorage struct {
+	logical.Storage
+	late bool
+}
+
+func (s brokenStorage) Put(ctx context.Context, entry *logical.StorageEntry) error {
+	if s.late {
+		_ = s.Storage.Put(ctx, entry)
+	}
+	return errors.New("storage refused")
+}
+
+func TestRotateRootWhenStoringFails(t *testing.T) {
+	for name, tc := range map[string]struct {
+		late bool
+		want []string
+	}{
+		"write refused":               {false, []string{"key-000"}},
+		"write arrived with an error": {true, []string{"key-000", "key-001"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake, do, env := newFakeEnv(t)
+			_, err := env.Backend.HandleRequest(env.Context, &logical.Request{
+				Operation: logical.UpdateOperation, Path: "config/rotate-root", Storage: brokenStorage{env.Storage, tc.late},
+			})
+			require.ErrorContains(t, err, "storage refused")
+			require.ElementsMatch(t, tc.want, slices.Collect(maps.Keys(fake.keys)))
+			_, err = do(logical.ReadOperation, "creds/test-role", nil)
+			require.NoError(t, err)
+		})
+	}
 }

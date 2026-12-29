@@ -85,7 +85,12 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 
 	// And store it
 	if err := req.Storage.Put(ctx, entry); err != nil {
-		return nil, fmt.Errorf("failed to persist configuration: %w", err)
+		err = fmt.Errorf("failed to persist configuration: %w", err)
+		// The write can arrive in spite of an error: delete the new key only when the old one is still stored
+		if stored, readErr := b.getConfig(ctx, req.Storage); readErr == nil && stored != nil && stored.ApplicationKeyId == oldApplicationKeyId {
+			err = errors.Join(err, newKey.Delete(ctx))
+		}
+		return nil, err
 	}
 
 	// Replace client
