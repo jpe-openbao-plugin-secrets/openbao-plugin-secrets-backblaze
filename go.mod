@@ -3,7 +3,7 @@ module github.com/Boostport/vault-plugin-secrets-backblazeb2
 go 1.27.5
 
 require (
-	github.com/Backblaze/blazer v0.7.2
+	github.com/Backblaze/blazer v0.11.0
 	github.com/hashicorp/go-hclog v1.6.3
 	github.com/hashicorp/vault/api v1.23.0
 	github.com/hashicorp/vault/sdk v0.25.1

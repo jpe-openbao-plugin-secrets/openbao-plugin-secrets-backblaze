@@ -50,15 +50,16 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 		return nil, fmt.Errorf("failed to look up previous application key: %w", err)
 	}
 
-	if len(oldKeys) != 1 {
-		return nil, fmt.Errorf("failed to look up previous application key: expected 1 key, got %d", len(oldKeys))
+	// The list never holds the master key of the account and starts at the next key instead
+	if len(oldKeys) != 1 || oldKeys[0].ID() != oldApplicationKeyId {
+		return nil, errors.New("the configured key is not in the list of application keys: config needs an application key, not the master key")
 	}
 
 	oldKeyName := oldKeys[0].Name()
 
 	// Set new key options
 	var opts []b2client.KeyOption
-	opts = append(opts, b2client.Capabilities("listKeys", "writeKeys", "deleteKeys"))
+	opts = append(opts, b2client.Capabilities(oldKeys[0].Capabilities()...))
 
 	// Create new key
 	newKey, err := client.CreateKey(ctx, oldKeyName, opts...)

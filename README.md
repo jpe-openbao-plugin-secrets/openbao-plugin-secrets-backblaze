@@ -27,8 +27,9 @@ bao secrets enable -path=backblaze -default-lease-ttl=1h -max-lease-ttl=24h open
 
 ## Usage
 
-Configure the engine with an application key that has `writeKeys`, `listKeys` and `deleteKeys`. Do not use the master key
-of the account: `config/rotate-root` moves on to a new application key, but the master key itself stays valid.
+Configure the engine with an application key that has `writeKeys`, `listKeys` and `deleteKeys`, and `listBuckets` too when a
+role uses `bucket_name`. `config/rotate-root` gives the new key the same rights. It refuses the master key of the account,
+which can only be renewed by hand.
 
 ```sh
 bao write backblaze/config application_key_id=<id> application_key=-
@@ -61,7 +62,7 @@ ends there even when OpenBao cannot delete it. A lease whose key is already gone
 
 `config/rotate-root` logs in with the new key before it stores it. If that fails, the old key stays in use.
 
-Do not set `B2_LOG_LEVEL` for the plugin: from level 2 the Backblaze client logs whole requests and answers.
+Leave `B2_LOG_LEVEL` unset for the plugin: from level 2 the Backblaze client logs its requests and answers, with keys redacted.
 
 ## Contributing
 

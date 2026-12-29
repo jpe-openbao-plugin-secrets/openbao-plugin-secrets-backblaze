@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path"
+	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +25,7 @@ type fakeKey struct {
 	Name         string   `json:"keyName"`
 	Capabilities []string `json:"capabilities"`
 	Valid        int      `json:"validDurationInSeconds,omitempty"`
+	BucketID     string   `json:"bucketId,omitempty"`
 }
 
 // fakeB2 answers the key calls of the Backblaze API and keeps its keys in memory.
@@ -31,6 +34,7 @@ type fakeB2 struct {
 	made      int
 	rejectNew bool // refuse the login of every key made after the first one
 	failOnce  map[string]int
+	hidden    string // id of a key that is not in the list
 }
 
 func (f *fakeB2) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -66,6 +70,13 @@ func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 	}
 	out := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 
+	// Every other call needs the token of a key that holds the right for it.
+	needs := map[string]string{"b2_create_key": "writeKeys", "b2_list_keys": "listKeys", "b2_delete_key": "deleteKeys", "b2_list_buckets": "listBuckets"}
+	if right, ok := needs[call]; ok && !slices.Contains(f.keys[strings.TrimPrefix(r.Header.Get("Authorization"), "token-")].Capabilities, right) {
+		fail(http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
 	switch call {
 	case "b2_authorize_account":
 		id, secret, _ := r.BasicAuth()
@@ -73,7 +84,7 @@ func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 			fail(http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		out(map[string]any{"accountId": "account", "authorizationToken": "token", "apiInfo": map[string]any{
+		out(map[string]any{"accountId": "account", "authorizationToken": "token-" + id, "apiInfo": map[string]any{
 			"storageApi": map[string]any{"apiUrl": "https://b2.invalid", "downloadUrl": "https://b2.invalid"}}})
 	case "b2_create_key":
 		f.made++
@@ -81,11 +92,13 @@ func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 		k.ID, k.Secret = fmt.Sprintf("key-%03d", f.made), fmt.Sprintf("secret-%03d", f.made)
 		f.keys[k.ID] = k
 		out(k)
+	case "b2_list_buckets":
+		out(map[string]any{"buckets": []map[string]any{{"bucketId": "bucket-id", "bucketName": "example-bucket", "bucketType": "allPrivate"}}})
 	case "b2_list_keys":
 		// Like Backblaze: sorted by id, from the start id on, or from the next one when it is gone.
 		found := []fakeKey{}
 		for id, k := range f.keys {
-			if id >= in.Start {
+			if id >= in.Start && id != f.hidden {
 				k.Secret = ""
 				found = append(found, k)
 			}
@@ -112,7 +125,8 @@ func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 func newFakeEnv(t *testing.T) (*fakeB2, func(op logical.Operation, path string, data map[string]any) (*logical.Response, error), *testCloudEnv) {
 	t.Helper()
 	fake := &fakeB2{
-		keys:     map[string]fakeKey{"key-000": {ID: "key-000", Secret: "secret-000", Name: "engine"}},
+		keys: map[string]fakeKey{"key-000": {ID: "key-000", Secret: "secret-000", Name: "engine",
+			Capabilities: []string{"writeKeys", "listKeys", "deleteKeys", "listBuckets"}}},
 		failOnce: map[string]int{},
 	}
 	real := http.DefaultTransport
@@ -223,4 +237,28 @@ func TestMissingConfig(t *testing.T) {
 		_, err := do(call.op, call.path, nil)
 		require.ErrorContains(t, err, "not configured", call.path)
 	}
+}
+
+func TestBucketRoleWorksAfterRotateRoot(t *testing.T) {
+	fake, do, _ := newFakeEnv(t)
+	_, err := do(logical.UpdateOperation, "roles/bucket", map[string]any{"capabilities": "readFiles", "bucket_name": "example-bucket"})
+	require.NoError(t, err)
+	for _, step := range []string{"before", "after"} {
+		resp, err := do(logical.ReadOperation, "creds/bucket", nil)
+		require.NoError(t, err, step)
+		require.Equal(t, "bucket-id", fake.keys[resp.Data["application_key_id"].(string)].BucketID)
+		_, err = do(logical.UpdateOperation, "config/rotate-root", nil)
+		require.NoError(t, err, step)
+	}
+}
+
+func TestRotateRootRefusesTheMasterKey(t *testing.T) {
+	fake, do, _ := newFakeEnv(t)
+	// The list of keys never holds the master key of the account: it starts at the next one instead.
+	fake.hidden = "key-000"
+	_, err := do(logical.ReadOperation, "creds/test-role", nil)
+	require.NoError(t, err)
+	_, err = do(logical.UpdateOperation, "config/rotate-root", nil)
+	require.ErrorContains(t, err, "application key")
+	require.Equal(t, 1, fake.made)
 }
