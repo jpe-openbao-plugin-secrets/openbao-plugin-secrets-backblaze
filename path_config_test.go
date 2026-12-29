@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	applicationKeyID = "0012fa8nbg613rd0000046326"
-	applicationKey   = "A026v4BE4xU4ZJuzGSsv224GqhWkTLj"
+	applicationKeyID = "invented-key-id"
+	applicationKey   = "invented-key"
 )
 
 func TestConfig(t *testing.T) {
