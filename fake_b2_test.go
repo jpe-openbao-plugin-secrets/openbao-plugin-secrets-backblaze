@@ -211,3 +211,16 @@ func TestRotateRoot(t *testing.T) {
 		})
 	}
 }
+
+func TestMissingConfig(t *testing.T) {
+	_, do, _ := newFakeEnv(t)
+	_, err := do(logical.DeleteOperation, "config", nil)
+	require.NoError(t, err)
+	for _, call := range []struct {
+		op   logical.Operation
+		path string
+	}{{logical.ReadOperation, "creds/test-role"}, {logical.UpdateOperation, "config/rotate-root"}} {
+		_, err := do(call.op, call.path, nil)
+		require.ErrorContains(t, err, "not configured", call.path)
+	}
+}

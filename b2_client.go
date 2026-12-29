@@ -2,6 +2,7 @@ package vault_plugin_secrets_backblazeb2
 
 import (
 	"context"
+	"errors"
 
 	b2client "github.com/Backblaze/blazer/b2"
 	"github.com/hashicorp/vault/sdk/logical"
@@ -47,6 +48,10 @@ func (b *backblazeB2Backend) getB2Client(ctx context.Context, s logical.Storage)
 	if err != nil {
 		b.Logger().Error("Error fetching configuration to make new b2client", "error", err)
 		return nil, err
+	}
+
+	if c == nil {
+		return nil, errors.New("backend is not configured: write config first")
 	}
 
 	if c.ApplicationKeyId == "" {
