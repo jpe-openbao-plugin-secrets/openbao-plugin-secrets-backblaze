@@ -58,11 +58,18 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 		return nil, errors.New("the configured key is not in the list of application keys: config needs an application key, not the master key")
 	}
 
+	if len(oldKeys[0].BucketIDs()) > 0 || oldKeys[0].Prefix() != "" {
+		return nil, errors.New("the configured key is limited to a bucket or a prefix: make its successor by hand and write it to config")
+	}
+
 	oldKeyName := oldKeys[0].Name()
 
 	// Set new key options
 	var opts []b2client.KeyOption
 	opts = append(opts, b2client.Capabilities(oldKeys[0].Capabilities()...))
+	if end := oldKeys[0].Expires(); !end.IsZero() {
+		opts = append(opts, b2client.Deadline(end))
+	}
 
 	// Create new key
 	newKey, err := client.CreateKey(ctx, oldKeyName, opts...)

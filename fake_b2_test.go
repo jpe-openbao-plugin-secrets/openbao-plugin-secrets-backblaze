@@ -333,3 +333,31 @@ func TestBlankBucketNameIsRefused(t *testing.T) {
 	require.Error(t, err)
 	require.Zero(t, fake.made)
 }
+
+func TestRotateRootKeepsTheEndDate(t *testing.T) {
+	fake, do, _ := newFakeEnv(t)
+	root := fake.keys["key-000"]
+	root.Expires = time.Now().Add(7 * 24 * time.Hour).UnixMilli()
+	fake.keys["key-000"] = root
+	_, err := do(logical.UpdateOperation, "config/rotate-root", nil)
+	require.NoError(t, err)
+	require.Len(t, fake.keys, 1)
+	require.InDelta(t, 7*24*3600, fake.keys["key-001"].Valid, 60)
+}
+
+func TestRotateRootRefusesALimitedKey(t *testing.T) {
+	for name, limit := range map[string]func(*fakeKey){
+		"bucket": func(k *fakeKey) { k.BucketID = "bucket-id" },
+		"prefix": func(k *fakeKey) { k.Prefix = "reports/" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake, do, _ := newFakeEnv(t)
+			root := fake.keys["key-000"]
+			limit(&root)
+			fake.keys["key-000"] = root
+			_, err := do(logical.UpdateOperation, "config/rotate-root", nil)
+			require.ErrorContains(t, err, "limited to a bucket or a prefix")
+			require.Zero(t, fake.made)
+		})
+	}
+}
