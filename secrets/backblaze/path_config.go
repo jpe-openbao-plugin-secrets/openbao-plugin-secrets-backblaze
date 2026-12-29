@@ -138,38 +138,40 @@ func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.R
 	b.lock.Lock()
 	defer b.lock.Unlock()
 
-	config, err := b.getConfig(ctx, req.Storage)
-	if err != nil {
-		return nil, err
-	}
-
 	createOperation := req.Operation == logical.CreateOperation
-
-	if config == nil {
-		if !createOperation {
-			return nil, errors.New("config not found during update operation")
+	err := logical.WithTransaction(ctx, req.Storage, func(s logical.Storage) error {
+		config, err := b.getConfig(ctx, s)
+		if err != nil {
+			return err
 		}
-		config = new(backblazeB2Config)
-	}
 
-	if applicationKeyID, ok := data.GetOk("application_key_id"); ok {
-		config.ApplicationKeyId = applicationKeyID.(string)
-	}
+		if config == nil {
+			if !createOperation {
+				return errors.New("config not found during update operation")
+			}
+			config = new(backblazeB2Config)
+		}
 
-	if applicationKey, ok := data.GetOk("application_key"); ok {
-		config.ApplicationKey = applicationKey.(string)
-	}
+		if applicationKeyID, ok := data.GetOk("application_key_id"); ok {
+			config.ApplicationKeyId = applicationKeyID.(string)
+		}
 
-	if config.ApplicationKeyId == "" || config.ApplicationKey == "" {
-		return nil, errors.New("both application_key_id and application_key must be set")
-	}
+		if applicationKey, ok := data.GetOk("application_key"); ok {
+			config.ApplicationKey = applicationKey.(string)
+		}
 
-	entry, err := logical.StorageEntryJSON(configStoragePath, config)
+		if config.ApplicationKeyId == "" || config.ApplicationKey == "" {
+			return errors.New("both application_key_id and application_key must be set")
+		}
+
+		entry, err := logical.StorageEntryJSON(configStoragePath, config)
+		if err != nil {
+			return err
+		}
+
+		return s.Put(ctx, entry)
+	})
 	if err != nil {
-		return nil, err
-	}
-
-	if err := req.Storage.Put(ctx, entry); err != nil {
 		return nil, err
 	}
 

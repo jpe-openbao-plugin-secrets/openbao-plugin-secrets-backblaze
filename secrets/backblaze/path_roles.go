@@ -246,94 +246,98 @@ func (b *backblazeB2Backend) pathRoleWrite(ctx context.Context, req *logical.Req
 	}
 
 	role := d.Get("role").(string)
+	var response *logical.Response
+	createOperation := req.Operation == logical.CreateOperation
+	err := logical.WithTransaction(ctx, req.Storage, func(s logical.Storage) error {
+		r, err := b.getRole(ctx, s, role)
+		if err != nil {
+			return err
+		}
 
-	r, err := b.getRole(ctx, req.Storage, role)
+		roleExists := r != nil
+		if r == nil {
+			r = &backblazeB2RoleEntry{}
+		}
+
+		keys := []string{"key_name_prefix", "bucket_name", "name_prefix"}
+		for _, key := range keys {
+			v, ok := d.GetOk(key)
+			if !ok && roleExists {
+				continue
+			}
+
+			nv := ""
+			if ok {
+				nv = strings.TrimSpace(v.(string))
+			} else if !roleExists {
+				v := d.GetDefaultOrZero(key)
+				nv = strings.TrimSpace(v.(string))
+			}
+
+			if ok && nv == "" && key != "key_name_prefix" {
+				response = logical.ErrorResponse("%s must not be blank: the key would reach more than was asked for", key)
+				return nil
+			}
+
+			switch key {
+			case "name_prefix":
+				r.NamePrefix = nv
+			case "bucket_name":
+				r.BucketName = nv
+			case "key_name_prefix":
+				r.KeyNamePrefix = nv
+			}
+		}
+
+		if r.NamePrefix != "" && r.BucketName == "" {
+			response = logical.ErrorResponse("bucket_name must be set if name_prefix is set")
+			return nil
+		}
+
+		// Handle TTLs
+		if ttlRaw, ok := d.GetOk("ttl"); ok {
+			r.TTL = time.Duration(ttlRaw.(int)) * time.Second
+		} else if createOperation {
+			r.TTL = time.Duration(d.Get("ttl").(int)) * time.Second
+		}
+
+		if maxTTLRaw, ok := d.GetOk("max_ttl"); ok {
+			r.MaxTTL = time.Duration(maxTTLRaw.(int)) * time.Second
+		} else if createOperation {
+			r.MaxTTL = time.Duration(d.Get("max_ttl").(int)) * time.Second
+		}
+
+		if r.MaxTTL != 0 && r.TTL > r.MaxTTL {
+			response = logical.ErrorResponse("ttl cannot be greater than max_ttl")
+			return nil
+		}
+
+		// Handle capabilities
+		if c, ok := d.GetOk("capabilities"); ok {
+			r.Capabilities = c.([]string)
+		}
+
+		if len(r.Capabilities) <= 0 {
+			response = logical.ErrorResponse("capabilities must be set")
+			return nil
+		}
+
+		entry, err := logical.StorageEntryJSON("roles/"+role, r)
+		if err != nil {
+			return fmt.Errorf("failed to create storage entry: %w", err)
+		}
+
+		if err := s.Put(ctx, entry); err != nil {
+			return fmt.Errorf("failed to write entry to storage: %w", err)
+		}
+
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	roleExists := true
-
-	if r == nil {
-		roleExists = false
-		r = &backblazeB2RoleEntry{}
-	}
-
-	keys := []string{"key_name_prefix", "bucket_name", "name_prefix"}
-
-	for _, key := range keys {
-
-		v, ok := d.GetOk(key)
-
-		if !ok && roleExists {
-			continue
-		}
-
-		nv := ""
-
-		if ok {
-			nv = strings.TrimSpace(v.(string))
-		} else if !roleExists {
-			v := d.GetDefaultOrZero(key)
-			nv = strings.TrimSpace(v.(string))
-		}
-
-		if ok && nv == "" && key != "key_name_prefix" {
-			return logical.ErrorResponse("%s must not be blank: the key would reach more than was asked for", key), nil
-		}
-
-		switch key {
-		case "name_prefix":
-			r.NamePrefix = nv
-		case "bucket_name":
-			r.BucketName = nv
-		case "key_name_prefix":
-			r.KeyNamePrefix = nv
-		}
-	}
-
-	if r.NamePrefix != "" && r.BucketName == "" {
-		return logical.ErrorResponse("bucket_name must be set if name_prefix is set"), nil
-	}
-
-	// Handle TTLs
-	createOperation := req.Operation == logical.CreateOperation
-
-	if ttlRaw, ok := d.GetOk("ttl"); ok {
-		r.TTL = time.Duration(ttlRaw.(int)) * time.Second
-	} else if createOperation {
-		r.TTL = time.Duration(d.Get("ttl").(int)) * time.Second
-	}
-
-	if maxTTLRaw, ok := d.GetOk("max_ttl"); ok {
-		r.MaxTTL = time.Duration(maxTTLRaw.(int)) * time.Second
-	} else if createOperation {
-		r.MaxTTL = time.Duration(d.Get("max_ttl").(int)) * time.Second
-	}
-
-	if r.MaxTTL != 0 && r.TTL > r.MaxTTL {
-		return logical.ErrorResponse("ttl cannot be greater than max_ttl"), nil
-	}
-
-	// Handle capabilities
-	if c, ok := d.GetOk("capabilities"); ok {
-		r.Capabilities = c.([]string)
-	}
-
-	if len(r.Capabilities) <= 0 {
-		return logical.ErrorResponse("capabilities must be set"), nil
-	}
-
-	entry, err := logical.StorageEntryJSON("roles/"+role, &r)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create storage entry: %w", err)
-	}
-
-	if err := req.Storage.Put(ctx, entry); err != nil {
-		return nil, fmt.Errorf("failed to write entry to storage: %w", err)
-	}
-
-	return nil, nil
+	return response, nil
 }
 
 // pathRoleDelete deletes a role
