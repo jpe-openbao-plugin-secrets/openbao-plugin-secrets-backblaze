@@ -77,7 +77,7 @@ func TestCredentialAcceptedThenRevoked(t *testing.T) {
 		Operation: logical.CreateOperation,
 		Path:      "roles/acceptance",
 		Storage:   s,
-		Data:      map[string]any{"capabilities": testApplicationKeyCapabilities},
+		Data:      map[string]any{"capabilities": testApplicationKeyCapabilities, "ttl": "10m", "max_ttl": "10m"},
 	})
 	if err != nil || (roleResp != nil && roleResp.IsError()) {
 		t.Fatal("could not create the acceptance role")
