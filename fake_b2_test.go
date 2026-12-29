@@ -424,3 +424,23 @@ func TestRotateRootNamesTheKeyItCouldNotDelete(t *testing.T) {
 	require.ErrorContains(t, err, "key-000")
 	require.NotContains(t, err.Error(), "secret-")
 }
+
+func TestUnknownFieldsAreRefused(t *testing.T) {
+	for path, data := range map[string]map[string]any{
+		"roles/new": {"capabilities": "readFiles", "buckte_name": "example-bucket"},
+		"config":    {"application_key_id": "key-001", "application_key": "secret-001", "aplication_key": "x"},
+	} {
+		t.Run(path, func(t *testing.T) {
+			_, do, _ := newFakeEnv(t)
+			before, err := do(logical.ReadOperation, path, nil)
+			require.NoError(t, err)
+			resp, err := do(logical.CreateOperation, path, data)
+			require.NoError(t, err)
+			require.True(t, resp.IsError(), "the write was accepted")
+			require.Regexp(t, "buckte_name|aplication_key", resp.Error().Error())
+			after, err := do(logical.ReadOperation, path, nil)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+		})
+	}
+}

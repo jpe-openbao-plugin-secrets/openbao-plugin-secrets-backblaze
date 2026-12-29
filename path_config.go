@@ -90,6 +90,10 @@ func (b *backblazeB2Backend) pathConfigRead(ctx context.Context, req *logical.Re
 
 // Update the configuration
 func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
+	if resp := refuseUnknownFields(req, data); resp != nil {
+		return resp, nil
+	}
+
 	b.lock.Lock()
 	defer b.lock.Unlock()
 

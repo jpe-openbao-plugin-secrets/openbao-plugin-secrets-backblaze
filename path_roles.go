@@ -162,6 +162,10 @@ func (b *backblazeB2Backend) pathRoleRead(ctx context.Context, req *logical.Requ
 
 // pathRoleWrite creates/updates a role entry
 func (b *backblazeB2Backend) pathRoleWrite(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+	if resp := refuseUnknownFields(req, d); resp != nil {
+		return resp, nil
+	}
+
 	role := d.Get("role").(string)
 
 	r, err := b.getRole(ctx, req.Storage, role)

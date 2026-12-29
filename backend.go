@@ -3,6 +3,8 @@ package vault_plugin_secrets_backblazeb2
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 
 	b2client "github.com/Backblaze/blazer/b2"
@@ -77,6 +79,21 @@ func backend(version string) *backblazeB2Backend {
 	b.client = (*b2client.Client)(nil)
 
 	return &b
+}
+
+// refuseUnknownFields gives an error response that names every field the path does not know, or nil.
+func refuseUnknownFields(req *logical.Request, d *framework.FieldData) *logical.Response {
+	var unknown []string
+	for field := range req.Data {
+		if d.Schema[field] == nil {
+			unknown = append(unknown, field)
+		}
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	slices.Sort(unknown)
+	return logical.ErrorResponse("nothing stored, unknown fields: %s", strings.Join(unknown, ", "))
 }
 
 func (b *backblazeB2Backend) reset() {
