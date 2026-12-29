@@ -61,6 +61,9 @@ func (b *backblazeB2Backend) pathCredentials() *framework.Path {
 
 // Read a new key
 func (b *backblazeB2Backend) pathKeyRead(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+	if resp := refuseUnknownFields(req, d); resp != nil {
+		return resp, nil
+	}
 
 	roleName := d.Get("role").(string)
 

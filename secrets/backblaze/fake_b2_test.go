@@ -464,4 +464,18 @@ func TestUnknownFieldsAreRefused(t *testing.T) {
 			require.Equal(t, before, after)
 		})
 	}
+	for path, op := range map[string]logical.Operation{
+		"config/rotate-root": logical.UpdateOperation,
+		"creds/reader":       logical.ReadOperation,
+		"roles/":             logical.ListOperation,
+	} {
+		t.Run(path, func(t *testing.T) {
+			fake, do, _ := newFakeEnv(t)
+			made := fake.made
+			resp, err := do(op, path, map[string]any{"tll": "5m"})
+			require.NoError(t, err)
+			require.ErrorContains(t, resp.Error(), "tll")
+			require.Equal(t, made, fake.made, "a key was made")
+		})
+	}
 }

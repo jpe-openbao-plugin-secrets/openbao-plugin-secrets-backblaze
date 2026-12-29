@@ -83,6 +83,9 @@ func (b *backblazeB2Backend) pathRoles() *framework.Path {
 
 // pathRolesList lists the currently defined roles
 func (b *backblazeB2Backend) pathRolesList(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+	if resp := refuseUnknownFields(req, d); resp != nil {
+		return resp, nil
+	}
 	after := d.Get("after").(string)
 	limit := d.Get("limit").(int)
 	if limit <= 0 {

@@ -95,7 +95,7 @@ func refuseUnknownFields(req *logical.Request, d *framework.FieldData) *logical.
 		return nil
 	}
 	slices.Sort(unknown)
-	return logical.ErrorResponse("nothing stored, unknown fields: %s", strings.Join(unknown, ", "))
+	return logical.ErrorResponse("refused, unknown fields: %s", strings.Join(unknown, ", "))
 }
 
 func (b *backblazeB2Backend) reset() {

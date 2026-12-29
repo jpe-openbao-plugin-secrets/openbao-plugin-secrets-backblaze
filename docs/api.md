@@ -8,8 +8,11 @@ Methods: `read`, `create`, `update`, `delete`.
 
 Fields for `create` and `update`:
 
-- `application_key_id` (string, required)
-- `application_key` (string, required)
+- `application_key_id` (string, required on `create`)
+- `application_key` (string, required on `create`)
+
+An `update` keeps the value of a field that is left out. The engine ends leases with the key stored here, so end them before
+you delete the configuration; without it a key lives until its expiry at Backblaze.
 
 Read returns only `application_key_id`. The application key is never returned by a config read.
 
@@ -52,7 +55,7 @@ bao list -format=json 'backblaze/roles/?after=reader&limit=10'
 Example answer:
 
 ```json
-{"keys":["writer","archive"]}
+["writer"]
 ```
 
 ## `roles/<role>`
@@ -61,14 +64,14 @@ Methods: `read`, `create`, `update`, `delete`.
 
 Fields for `create` and `update`:
 
-- `capabilities` (comma-separated strings, required): Backblaze capabilities for keys issued by this role
+- `capabilities` (comma-separated strings, required on `create`): Backblaze capabilities for keys issued by this role
 - `key_name_prefix` (string, default `vault-`): prefix for generated key names
 - `bucket_name` (string, optional): restrict the key to one bucket
 - `name_prefix` (string, optional): restrict file names; requires `bucket_name`
 - `ttl` (duration in seconds, optional): default lease duration
 - `max_ttl` (duration in seconds, optional): maximum lease duration
 
-Read returns the saved role fields. The role name is part of the path.
+An `update` keeps the value of a field that is left out. Read returns the saved role fields. The role name is part of the path.
 
 ```sh
 bao write backblaze/roles/reader capabilities=listFiles,readFiles bucket_name=example-bucket name_prefix=reports/

@@ -43,7 +43,10 @@ func (b *backblazeB2Backend) pathConfigRotate() *framework.Path {
 }
 
 // Rotate the key
-func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req *logical.Request, _ *framework.FieldData) (*logical.Response, error) {
+func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+	if resp := refuseUnknownFields(req, d); resp != nil {
+		return resp, nil
+	}
 
 	b.lock.Lock()
 	defer b.lock.Unlock()
@@ -91,7 +94,7 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 	// Create new key
 	newKey, err := client.CreateKey(ctx, oldKeyName, opts...)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("no new key, the old one stays; if the answer was lost, Backblaze lists an unused key named %q that can be deleted: %w", oldKeyName, err)
 	}
 
 	// Prove the new key before it replaces the old one
