@@ -24,6 +24,9 @@ func (b *backblazeB2Backend) pathCredentials() *framework.Path {
 		Operations: map[logical.Operation]framework.OperationHandler{
 			logical.ReadOperation: &framework.PathOperation{
 				Callback: b.pathKeyRead,
+				// Only the active node can store what the provider hands out.
+				ForwardPerformanceStandby:   true,
+				ForwardPerformanceSecondary: true,
 			},
 		},
 	}

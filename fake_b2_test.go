@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/vault/sdk/helper/consts"
 	"github.com/hashicorp/vault/sdk/logical"
 	"github.com/stretchr/testify/require"
 )
@@ -296,5 +297,25 @@ func TestRotateRootWhenStoringFails(t *testing.T) {
 			_, err = do(logical.ReadOperation, "creds/test-role", nil)
 			require.NoError(t, err)
 		})
+	}
+}
+
+func TestOnlyTheActiveNodeMakesKeys(t *testing.T) {
+	for name, state := range map[string]consts.ReplicationState{
+		"standby":   consts.ReplicationPerformanceStandby,
+		"secondary": consts.ReplicationPerformanceSecondary,
+	} {
+		for path, op := range map[string]logical.Operation{
+			"creds/test-role":    logical.ReadOperation,
+			"config/rotate-root": logical.UpdateOperation,
+		} {
+			t.Run(name+" "+path, func(t *testing.T) {
+				fake, do, env := newFakeEnv(t)
+				env.Backend.System().(*logical.StaticSystemView).ReplicationStateVal = state
+				_, err := do(op, path, nil)
+				require.Zero(t, fake.made, "keys made at the provider")
+				require.ErrorIs(t, err, logical.ErrReadOnly) // the store sends the call to the active node
+			})
+		}
 	}
 }

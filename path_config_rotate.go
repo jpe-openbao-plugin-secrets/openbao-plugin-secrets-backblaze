@@ -20,6 +20,9 @@ func (b *backblazeB2Backend) pathConfigRotate() *framework.Path {
 		Operations: map[logical.Operation]framework.OperationHandler{
 			logical.UpdateOperation: &framework.PathOperation{
 				Callback: b.pathConfigRotateRootUpdate,
+				// Only the active node can store what the provider hands out.
+				ForwardPerformanceStandby:   true,
+				ForwardPerformanceSecondary: true,
 			},
 		},
 	}
