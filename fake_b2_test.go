@@ -29,6 +29,8 @@ type fakeKey struct {
 	Capabilities []string `json:"capabilities"`
 	Valid        int      `json:"validDurationInSeconds,omitempty"`
 	BucketID     string   `json:"bucketId,omitempty"`
+	Prefix       string   `json:"namePrefix,omitempty"`
+	Expires      int64    `json:"expirationTimestamp,omitempty"`
 }
 
 // fakeB2 answers the key calls of the Backblaze API and keeps its keys in memory.
@@ -318,4 +320,16 @@ func TestOnlyTheActiveNodeMakesKeys(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestBlankBucketNameIsRefused(t *testing.T) {
+	fake, do, _ := newFakeEnv(t)
+	for _, name := range []string{"", " "} {
+		resp, err := do(logical.CreateOperation, "roles/blank", map[string]any{"capabilities": "readFiles", "bucket_name": name})
+		require.NoError(t, err)
+		require.True(t, resp.IsError(), "bucket_name %q was accepted", name)
+	}
+	_, err := do(logical.ReadOperation, "creds/blank", nil)
+	require.Error(t, err)
+	require.Zero(t, fake.made)
 }
