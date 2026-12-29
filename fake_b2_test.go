@@ -416,3 +416,11 @@ func TestTwoRotationsAtOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{resp.Data["application_key_id"].(string)}, slices.Collect(maps.Keys(fake.keys)))
 }
+
+func TestRotateRootNamesTheKeyItCouldNotDelete(t *testing.T) {
+	fake, do, _ := newFakeEnv(t)
+	fake.failOnce["b2_delete_key"] = http.StatusBadRequest
+	_, err := do(logical.UpdateOperation, "config/rotate-root", nil)
+	require.ErrorContains(t, err, "key-000")
+	require.NotContains(t, err.Error(), "secret-")
+}

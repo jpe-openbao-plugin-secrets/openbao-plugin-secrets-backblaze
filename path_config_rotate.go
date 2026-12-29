@@ -108,7 +108,7 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 
 	// Replace client
 	if _, err = b.getB2ClientLocked(ctx, req.Storage); err != nil {
-		return nil, fmt.Errorf("failed to create new b2client: %w", err)
+		return nil, fmt.Errorf("the new key is stored, but its login failed and the old key %s is not deleted: %w", oldApplicationKeyId, err)
 	}
 
 	// Destroy old key
@@ -121,7 +121,7 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 		if key.ID() == oldApplicationKeyId {
 			if err = key.Delete(ctx); err != nil {
 				b.Logger().Error("Error deleting old key", "error", err)
-				return nil, fmt.Errorf("error deleting old key: %w", err)
+				return nil, fmt.Errorf("the new key is in use, but the old key %s is not deleted: %w", oldApplicationKeyId, err)
 			}
 		}
 	}
