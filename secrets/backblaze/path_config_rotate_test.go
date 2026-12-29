@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	b2client "github.com/Backblaze/blazer/b2"
 	"github.com/openbao/openbao/sdk/v2/logical"
@@ -29,13 +30,18 @@ func TestPathConfigRotateRoot(t *testing.T) {
 		t.Fatalf("Unable to create b2 client: %s", err)
 	}
 
-	key, err := client.CreateKey(context.Background(), "test-rotation-key", b2client.Capabilities("listKeys", "writeKeys", "deleteKeys"))
+	key, err := client.CreateKey(context.Background(), "test-rotation-key", b2client.Capabilities("listKeys", "writeKeys", "deleteKeys"), b2client.Lifetime(time.Hour))
 
 	if err != nil {
 		t.Fatalf("Unable to create test rotation key: %s", err)
 	}
 
+	// The rotation deletes this key. Its successor inherits the end date, so nothing outlives the test by more than an hour.
+	rotated := false
 	defer func() {
+		if rotated {
+			return
+		}
 		err := key.Delete(context.Background())
 		if err != nil {
 			t.Errorf("Unable to delete test rotation key: %s", err)
@@ -68,6 +74,7 @@ func TestPathConfigRotateRoot(t *testing.T) {
 	if resp != nil && resp.IsError() {
 		t.Fatal(resp.Error())
 	}
+	rotated = true
 
 	config, err := b.getConfig(context.Background(), s)
 	if err != nil {

@@ -5,6 +5,8 @@ package backblaze
 import (
 	"cmp"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"testing"
 
@@ -132,7 +134,7 @@ func (e *testCloudEnv) CleanupCreds(t *testing.T) {
 
 	for _, id := range e.ApplicationKeyIDs {
 		keys, _, err := client.ListKeys(context.Background(), 1, id)
-		if err != nil {
+		if err != nil && !errors.Is(err, io.EOF) { // io.EOF comes along with the last key
 			t.Fatalf("error listing keys: %s", err)
 		}
 
