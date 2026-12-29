@@ -90,6 +90,9 @@ func (b *backblazeB2Backend) pathConfigRead(ctx context.Context, req *logical.Re
 
 // Update the configuration
 func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.Request, data *framework.FieldData) (*logical.Response, error) {
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
 	config, err := b.getConfig(ctx, req.Storage)
 	if err != nil {
 		return nil, err
@@ -126,16 +129,19 @@ func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.R
 	}
 
 	// reset the client so the next invocation will pick up the new configuration
-	b.reset()
+	b.client = nil
 
 	return nil, nil
 }
 
 func (b *backblazeB2Backend) pathConfigDelete(ctx context.Context, req *logical.Request, _ *framework.FieldData) (*logical.Response, error) {
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
 	err := req.Storage.Delete(ctx, configStoragePath)
 
 	if err == nil {
-		b.reset()
+		b.client = nil
 	}
 
 	return nil, err

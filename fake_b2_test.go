@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -360,4 +361,58 @@ func TestRotateRootRefusesALimitedKey(t *testing.T) {
 			require.Zero(t, fake.made)
 		})
 	}
+}
+
+// pausedB2 answers one call at a time and runs pause after each answer.
+type pausedB2 struct {
+	sync.Mutex
+	fake  *fakeB2
+	pause func(call string)
+}
+
+func (p *pausedB2) RoundTrip(r *http.Request) (*http.Response, error) {
+	p.Lock()
+	resp, err := p.fake.RoundTrip(r)
+	p.Unlock()
+	p.pause(path.Base(r.URL.Path))
+	return resp, err
+}
+
+func TestReadDuringRotateRoot(t *testing.T) {
+	fake, do, env := newFakeEnv(t)
+	env.Backend.(*backblazeB2Backend).reset()
+	loggedIn, goOn := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	http.DefaultTransport = &pausedB2{fake: fake, pause: func(call string) {
+		if call == "b2_authorize_account" {
+			once.Do(func() { close(loggedIn); <-goOn })
+		}
+	}}
+	read, rotated := make(chan error, 1), make(chan error, 1)
+	go func() { _, err := do(logical.ReadOperation, "creds/test-role", nil); read <- err }()
+	<-loggedIn
+	go func() { _, err := do(logical.UpdateOperation, "config/rotate-root", nil); rotated <- err }()
+	time.Sleep(100 * time.Millisecond) // time for a rotation that does not wait for the login
+	close(goOn)
+	require.NoError(t, <-rotated)
+	<-read // it can meet the deleted key; the next one must not
+	_, err := do(logical.ReadOperation, "creds/test-role", nil)
+	require.NoError(t, err)
+}
+
+func TestTwoRotationsAtOnce(t *testing.T) {
+	fake, do, _ := newFakeEnv(t)
+	http.DefaultTransport = &pausedB2{fake: fake, pause: func(string) { time.Sleep(20 * time.Millisecond) }}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			if _, err := do(logical.UpdateOperation, "config/rotate-root", nil); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	resp, err := do(logical.ReadOperation, "config", nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{resp.Data["application_key_id"].(string)}, slices.Collect(maps.Keys(fake.keys)))
 }

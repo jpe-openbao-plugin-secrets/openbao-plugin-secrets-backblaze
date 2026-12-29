@@ -15,10 +15,8 @@ type backblazeB2Backend struct {
 
 	client *b2client.Client
 
-	// We're going to have to be able to rotate the client
-	// if the mount configured credentials change, use
-	// this to protect it
-	lock sync.RWMutex
+	// lock guards client together with the stored config: a rotation holds it from start to end
+	lock sync.Mutex
 }
 
 // Factory returns a configured instance of the B2 backend

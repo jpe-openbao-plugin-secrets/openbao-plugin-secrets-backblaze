@@ -31,8 +31,11 @@ func (b *backblazeB2Backend) pathConfigRotate() *framework.Path {
 // Rotate the key
 func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req *logical.Request, _ *framework.FieldData) (*logical.Response, error) {
 
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
 	// Get the current b.client before we blow it away
-	client, err := b.getB2Client(ctx, req.Storage)
+	client, err := b.getB2ClientLocked(ctx, req.Storage)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +50,7 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 	oldApplicationKeyId := c.ApplicationKeyId
 
 	// Look up the old key to get the key name
-	oldKeys, _, err := b.client.ListKeys(ctx, 1, oldApplicationKeyId)
+	oldKeys, _, err := client.ListKeys(ctx, 1, oldApplicationKeyId)
 	if err != nil && !errors.Is(err, io.EOF) { // io.EOF comes along with the last key
 		b.Logger().Error("Error looking up previous application key", "error", err)
 		return nil, fmt.Errorf("failed to look up previous application key: %w", err)
@@ -91,7 +94,7 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 		return nil, fmt.Errorf("failed to generate JSON configuration: %w", err)
 	}
 
-	b.reset()
+	b.client = nil
 
 	// And store it
 	if err := req.Storage.Put(ctx, entry); err != nil {
@@ -104,11 +107,9 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 	}
 
 	// Replace client
-	client, err = b.getB2Client(ctx, req.Storage)
-	if err != nil {
+	if _, err = b.getB2ClientLocked(ctx, req.Storage); err != nil {
 		return nil, fmt.Errorf("failed to create new b2client: %w", err)
 	}
-	b.client = client
 
 	// Destroy old key
 	b.Logger().Info("Deleting previous key", "id", oldApplicationKeyId)

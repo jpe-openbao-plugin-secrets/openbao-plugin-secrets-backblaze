@@ -8,7 +8,7 @@ import (
 	"github.com/hashicorp/vault/sdk/logical"
 )
 
-// Call this to set a new b2client in the backend.
+// Call this to set a new b2client in the backend. The caller holds b.lock.
 func (b *backblazeB2Backend) newB2Client(ctx context.Context, applicationKeyID string, applicationKey string) error {
 
 	b.Logger().Debug("newB2Client", "applicationKeyID", applicationKeyID)
@@ -20,25 +20,22 @@ func (b *backblazeB2Backend) newB2Client(ctx context.Context, applicationKeyID s
 		return err
 	}
 
-	b.Logger().Debug("Getting clientMutex.Lock")
-	b.lock.Lock()
-	defer b.lock.Unlock()
-
 	b.client = client
-	b.Logger().Debug("Set new b.client, unlocking and returning")
 	return nil
 }
 
 // Convenience function to get the b2client
 func (b *backblazeB2Backend) getB2Client(ctx context.Context, s logical.Storage) (*b2client.Client, error) {
-	b.Logger().Debug("getB2Client, getting clientMutex.RLock")
-	b.lock.RLock()
+	b.lock.Lock()
+	defer b.lock.Unlock()
+	return b.getB2ClientLocked(ctx, s)
+}
+
+// getB2ClientLocked is getB2Client for a caller that holds b.lock.
+func (b *backblazeB2Backend) getB2ClientLocked(ctx context.Context, s logical.Storage) (*b2client.Client, error) {
 	if b.client != nil {
-		b.Logger().Debug("have client already, unlocking and returning")
-		b.lock.RUnlock()
 		return b.client, nil
 	}
-	b.lock.RUnlock()
 
 	// We don't have a current client, look up the id and key
 	// from the current configuration and create a new client
