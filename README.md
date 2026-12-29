@@ -2,6 +2,9 @@
 
 OpenBao secrets engine that issues short-lived Backblaze B2 application keys.
 
+[![CI][ci-badge]][ci]
+[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue)](LICENSE)
+
 This is a fork of [Boostport/vault-plugin-secrets-backblazeb2](https://github.com/Boostport/vault-plugin-secrets-backblazeb2),
 which grew out of Thomas L. Kula's engine. It keeps the upstream history and the [BSD 3-Clause licence](LICENSE).
 
@@ -23,8 +26,8 @@ bao secrets enable -path=backblaze -default-lease-ttl=1h -max-lease-ttl=24h open
 
 ## Usage
 
-Configure the engine with an application key that has `writeKeys`, `listKeys` and `deleteKeys`. The master key of the
-account can only be renewed by hand, so `config/rotate-root` needs an application key.
+Configure the engine with an application key that has `writeKeys`, `listKeys` and `deleteKeys`. Do not use the master key
+of the account: `config/rotate-root` moves on to a new application key, but the master key itself stays valid.
 
 ```sh
 bao write backblaze/config application_key_id=<id> application_key=-
@@ -52,4 +55,23 @@ bao read backblaze/creds/reader
 A role can hold any capability, `writeKeys` included. Give the right to write `config` and `roles/*` to administrators
 only, and give everybody else `creds/<name>`.
 
+Backblaze gets an expiry with every key: the maximum lease time of the mount, or `max_ttl` when that is shorter. So a key
+ends there even when OpenBao cannot delete it. A lease whose key is already gone ends without an error.
+
+`config/rotate-root` logs in with the new key before it stores it. If that fails, the old key stays in use.
+
 Do not set `B2_LOG_LEVEL` for the plugin: from level 2 the Backblaze client logs whole requests and answers.
+
+## Contributing
+
+Run `go vet ./...` and `go test -race ./...`. The tests use a local stand-in for Backblaze and need no account. The engine
+is not tested against Backblaze itself. Keep one commit per change, so newer upstream versions merge easily.
+
+## License
+
+[BSD 3-Clause](LICENSE), copyright Thomas L. Kula and contributors.
+
+More documentation: <https://docs.jacobpevans.com>
+
+[ci]: https://github.com/jpe-openbao-plugin-secrets/openbao-plugin-secrets-backblaze/actions/workflows/ci-gate.yml
+[ci-badge]: https://github.com/jpe-openbao-plugin-secrets/openbao-plugin-secrets-backblaze/actions/workflows/ci-gate.yml/badge.svg
