@@ -28,8 +28,8 @@ bao secrets enable -path=backblaze -default-lease-ttl=1h -max-lease-ttl=24h open
 ## Usage
 
 Configure the engine with an application key that has `writeKeys`, `listKeys` and `deleteKeys`, and `listBuckets` too when a
-role uses `bucket_name`. `config/rotate-root` gives the new key the same rights. It refuses the master key of the account,
-which can only be renewed by hand.
+role uses `bucket_name`. `config/rotate-root` gives the new key the same rights and the same end date. It refuses the master
+key of the account and a key that is limited to a bucket or a prefix; renew those by hand.
 
 ```sh
 bao write backblaze/config application_key_id=<id> application_key=-
@@ -49,7 +49,7 @@ bao read backblaze/creds/reader
 | Role field | Meaning |
 | --- | --- |
 | `capabilities` | Backblaze capabilities, separated by commas; required |
-| `bucket_name` | Limits the key to one bucket |
+| `bucket_name` | Limits the key to one bucket; leave it out for all buckets, a blank name is refused |
 | `name_prefix` | Limits the key to file names with this prefix; needs `bucket_name` |
 | `key_name_prefix` | Start of the key's name, `vault-` by default |
 | `ttl`, `max_ttl` | Lease times, below the maximum of the mount |
@@ -61,7 +61,12 @@ and `roles/*` to administrators only, and give everybody else `creds/<name>`.
 Backblaze gets an expiry with every key: the maximum lease time of the mount, or `max_ttl` when that is shorter. So a key
 ends there even when OpenBao cannot delete it. A lease whose key is already gone ends without an error.
 
-`config/rotate-root` logs in with the new key before it stores it. If that fails, the old key stays in use.
+`config/rotate-root` logs in with the new key before it stores it. If that fails, the old key stays in use. After each
+rotation, list the keys with that name at Backblaze and look into any you do not know: a repeated request can make a second
+one.
+
+End all leases before `config` moves to another account, because the engine deletes keys with the account in `config`. With
+the mount above, every key ends within a day anyway.
 
 Leave `B2_LOG_LEVEL` unset for the plugin: from level 2 the Backblaze client logs its requests and answers, with keys redacted.
 
