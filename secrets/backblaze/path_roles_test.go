@@ -184,7 +184,7 @@ func TestConcurrentRoleWritesPreserveFields(t *testing.T) {
 	if _, ok := s.(logical.TransactionalStorage); !ok {
 		t.Fatal("test storage does not support transactions")
 	}
-	_, err := testTokenRoleCreate(t, b, s, testRoleName, map[string]any{"capabilities": testApplicationKeyCapabilities})
+	_, err = testTokenRoleCreate(t, b, s, testRoleName, map[string]any{"capabilities": testApplicationKeyCapabilities})
 	require.NoError(t, err)
 
 	start := make(chan struct{})
