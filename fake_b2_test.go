@@ -191,6 +191,7 @@ func TestRotateRoot(t *testing.T) {
 		wantID string
 	}{
 		"new key replaces the old one": {func(*fakeB2) {}, "key-001"},
+		"new key cannot log in":        {func(f *fakeB2) { f.rejectNew = true }, "key-000"},
 		"new key cannot be made":       {func(f *fakeB2) { f.failOnce["b2_create_key"] = http.StatusBadRequest }, "key-000"},
 	} {
 		t.Run(name, func(t *testing.T) {
