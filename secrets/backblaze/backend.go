@@ -19,7 +19,7 @@ type backblazeB2Backend struct {
 
 	client *b2client.Client
 
-	// lock guards client together with the stored config: a rotation holds it from start to end
+	// lock guards client and config changes, and serializes role updates.
 	lock sync.Mutex
 }
 

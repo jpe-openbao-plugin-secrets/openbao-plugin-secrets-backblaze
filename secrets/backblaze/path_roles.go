@@ -251,6 +251,9 @@ func (b *backblazeB2Backend) pathRoleWrite(ctx context.Context, req *logical.Req
 		return resp, nil
 	}
 
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
 	role := d.Get("role").(string)
 	var response *logical.Response
 	createOperation := req.Operation == logical.CreateOperation
