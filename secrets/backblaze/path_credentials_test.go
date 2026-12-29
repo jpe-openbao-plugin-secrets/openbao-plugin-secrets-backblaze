@@ -1,4 +1,4 @@
-package vault_plugin_secrets_backblazeb2
+package backblaze
 
 import (
 	"context"

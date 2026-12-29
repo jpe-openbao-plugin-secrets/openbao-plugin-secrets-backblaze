@@ -14,7 +14,7 @@ which grew out of Thomas L. Kula's engine. It starts from upstream v0.2.0
 Build the plugin and copy it into the plugin directory of OpenBao:
 
 ```sh
-CGO_ENABLED=0 go build -trimpath -o openbao-plugin-secrets-backblaze ./cmd/vault-plugin-secrets-backblazeb2
+CGO_ENABLED=0 go build -trimpath -o openbao-plugin-secrets-backblaze ./secrets/backblaze/cmd
 ```
 
 Register it by its SHA-256 and mount it. The maximum lease time of the mount limits the life of every key:

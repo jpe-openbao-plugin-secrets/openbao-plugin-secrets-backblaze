@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	vault_plugin_secrets_backblazeb2 "github.com/Boostport/vault-plugin-secrets-backblazeb2"
+	"github.com/Boostport/vault-plugin-secrets-backblazeb2/secrets/backblaze"
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/vault/api"
 	"github.com/hashicorp/vault/sdk/plugin"
@@ -20,7 +20,7 @@ func main() {
 	tlsProviderFunc := api.VaultPluginTLSProvider(tlsConfig)
 
 	err := plugin.Serve(&plugin.ServeOpts{
-		BackendFactoryFunc: vault_plugin_secrets_backblazeb2.Factory(version),
+		BackendFactoryFunc: backblaze.Factory(version),
 		TLSProviderFunc:    tlsProviderFunc,
 	})
 	if err != nil {
