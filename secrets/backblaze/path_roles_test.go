@@ -5,9 +5,12 @@ package backblaze
 import (
 	"context"
 	"strconv"
+	"sync"
 	"testing"
 
+	"github.com/hashicorp/go-hclog"
 	"github.com/openbao/openbao/sdk/v2/logical"
+	"github.com/openbao/openbao/sdk/v2/physical/inmem"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -154,6 +157,74 @@ func TestRole(t *testing.T) {
 
 		require.NoError(t, err)
 	})
+}
+
+func TestRoleListStartsAfterCursor(t *testing.T) {
+	b, s := getTestBackend(t)
+	for _, name := range []string{"alpha", "bravo", "charlie"} {
+		_, err := testTokenRoleCreate(t, b, s, name, map[string]any{"capabilities": testApplicationKeyCapabilities})
+		require.NoError(t, err)
+	}
+
+	resp, err := b.HandleRequest(context.Background(), &logical.Request{
+		Operation: logical.ListOperation,
+		Path:      "roles/",
+		Data:      map[string]any{"after": "alpha", "limit": 1},
+		Storage:   s,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"bravo"}, resp.Data["keys"])
+}
+
+func TestConcurrentRoleWritesPreserveFields(t *testing.T) {
+	b, _ := getTestBackend(t)
+	physicalStorage, err := inmem.NewInmem(nil, hclog.NewNullLogger())
+	require.NoError(t, err)
+	s := logical.NewLogicalStorage(physicalStorage)
+	if _, ok := s.(logical.TransactionalStorage); !ok {
+		t.Fatal("test storage does not support transactions")
+	}
+	_, err := testTokenRoleCreate(t, b, s, testRoleName, map[string]any{"capabilities": testApplicationKeyCapabilities})
+	require.NoError(t, err)
+
+	start := make(chan struct{})
+	results := make(chan struct {
+		resp *logical.Response
+		err  error
+	}, 2)
+	var wg sync.WaitGroup
+	for _, data := range []map[string]any{
+		{"key_name_prefix": "left-"},
+		{"bucket_name": "right-bucket"},
+	} {
+		wg.Add(1)
+		go func(data map[string]any) {
+			defer wg.Done()
+			<-start
+			resp, err := b.HandleRequest(context.Background(), &logical.Request{
+				Operation: logical.UpdateOperation,
+				Path:      "roles/" + testRoleName,
+				Data:      data,
+				Storage:   s,
+			})
+			results <- struct {
+				resp *logical.Response
+				err  error
+			}{resp: resp, err: err}
+		}(data)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	for result := range results {
+		require.NoError(t, result.err)
+		require.Nil(t, result.resp)
+	}
+
+	resp, err := testTokenRoleRead(t, b, s, testRoleName)
+	require.NoError(t, err)
+	require.Equal(t, "left-", resp.Data["key_name_prefix"])
+	require.Equal(t, "right-bucket", resp.Data["bucket_name"])
 }
 
 // Utility function to create a role while, returning any response (including errors).

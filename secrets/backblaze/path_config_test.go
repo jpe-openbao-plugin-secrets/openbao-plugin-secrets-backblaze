@@ -9,6 +9,7 @@ import (
 
 	"github.com/openbao/openbao/sdk/v2/logical"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -80,6 +81,24 @@ func TestConfig(t *testing.T) {
 			assert.NoError(t, err)
 		})
 	})
+}
+
+func TestConfigExistenceCheck(t *testing.T) {
+	b, s := getTestBackend(t)
+	req := &logical.Request{Path: configStoragePath, Storage: s}
+
+	exists, err := b.pathConfigExistenceCheck(context.Background(), req, nil)
+	require.NoError(t, err)
+	require.False(t, exists)
+
+	require.NoError(t, testConfigCreate(b, s, map[string]any{
+		"application_key_id": applicationKeyID,
+		"application_key":    applicationKey,
+	}))
+
+	exists, err = b.pathConfigExistenceCheck(context.Background(), req, nil)
+	require.NoError(t, err)
+	require.True(t, exists)
 }
 
 func testConfigCreate(b logical.Backend, s logical.Storage, d map[string]any) error {

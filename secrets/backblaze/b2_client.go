@@ -3,19 +3,78 @@
 package backblaze
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
 
 	b2client "github.com/Backblaze/blazer/b2"
 	"github.com/openbao/openbao/sdk/v2/logical"
 )
 
+const (
+	maxB2ResponseBytes = 1 << 20
+	b2HTTPTimeout      = 30 * time.Second
+)
+
+type boundedResponseTransport struct {
+	base http.RoundTripper
+}
+
+func (t boundedResponseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Body == nil {
+		return resp, nil
+	}
+
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxB2ResponseBytes+1))
+	closeErr := resp.Body.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("failed to read B2 response: %w", readErr)
+	}
+	if len(body) > maxB2ResponseBytes {
+		return nil, errors.New("B2 response exceeds 1 MiB")
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("failed to close B2 response: %w", closeErr)
+	}
+
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
+}
+
+type b2HTTPClientTransport struct {
+	client *http.Client
+}
+
+func (t b2HTTPClientTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return t.client.Do(req)
+}
+
+func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey string) (*b2client.Client, error) {
+	baseTransport := http.DefaultTransport
+	if transport, ok := baseTransport.(*http.Transport); ok {
+		baseTransport = transport.Clone()
+	}
+
+	httpClient := &http.Client{
+		Transport: boundedResponseTransport{base: baseTransport},
+		Timeout:   b2HTTPTimeout,
+	}
+
+	// Blazer accepts a transport rather than an HTTP client, so adapt the bounded client here.
+	return b2client.NewClient(ctx, applicationKeyID, applicationKey, b2client.Transport(b2HTTPClientTransport{client: httpClient}))
+}
+
 // Call this to set a new b2client in the backend. The caller holds b.lock.
 func (b *backblazeB2Backend) newB2Client(ctx context.Context, applicationKeyID string, applicationKey string) error {
-
-	b.Logger().Debug("newB2Client", "applicationKeyID", applicationKeyID)
-
-	client, err := b2client.NewClient(ctx, applicationKeyID, applicationKey)
+	client, err := newB2APIClient(ctx, applicationKeyID, applicationKey)
 
 	if err != nil {
 		b.Logger().Error("Error getting new b2 client", "error", err)

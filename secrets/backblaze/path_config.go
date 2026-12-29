@@ -77,6 +77,8 @@ func (b *backblazeB2Backend) pathConfigCRUD() *framework.Path {
 				Responses: map[int][]framework.Response{
 					http.StatusNoContent: {{Description: "The configuration was created."}},
 				},
+				ForwardPerformanceStandby:   true,
+				ForwardPerformanceSecondary: true,
 			},
 			logical.UpdateOperation: &framework.PathOperation{
 				Callback: b.pathConfigWrite,
@@ -87,6 +89,8 @@ func (b *backblazeB2Backend) pathConfigCRUD() *framework.Path {
 				Responses: map[int][]framework.Response{
 					http.StatusNoContent: {{Description: "The configuration was updated."}},
 				},
+				ForwardPerformanceStandby:   true,
+				ForwardPerformanceSecondary: true,
 			},
 			logical.DeleteOperation: &framework.PathOperation{
 				Callback: b.pathConfigDelete,
@@ -97,6 +101,8 @@ func (b *backblazeB2Backend) pathConfigCRUD() *framework.Path {
 				Responses: map[int][]framework.Response{
 					http.StatusNoContent: {{Description: "The configuration was deleted."}},
 				},
+				ForwardPerformanceStandby:   true,
+				ForwardPerformanceSecondary: true,
 			},
 		},
 		ExistenceCheck: b.pathConfigExistenceCheck,

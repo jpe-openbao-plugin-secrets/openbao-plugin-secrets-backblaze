@@ -11,7 +11,8 @@ import (
 	"github.com/openbao/openbao/sdk/v2/plugin"
 )
 
-var version = ""
+// version is set by the release build.
+var version string
 
 func main() {
 	apiClientMeta := &api.PluginAPIClientMeta{}

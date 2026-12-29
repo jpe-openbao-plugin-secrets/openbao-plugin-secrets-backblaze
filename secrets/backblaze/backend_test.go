@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	envVarRunAccTests                 = "VAULT_ACC"
+	envVarRunAccTests                 = "BAO_ACC"
 	envVarBackblazeB2ApplicationKeyID = "TEST_BACKBLAZEB2_APPLICATION_KEY_ID"
 	envVarBackblazeB2ApplicationKey   = "TEST_BACKBLAZEB2_APPLICATION_KEY"
 )
@@ -154,5 +154,35 @@ func skipIfMissingEnvVars(t *testing.T, envVars ...string) {
 		if os.Getenv(envVar) == "" {
 			t.Skipf("Missing env variable: [%s] - skipping test", envVar)
 		}
+	}
+}
+
+// TestPathsComplete checks that every path carries what the API documentation and policies need.
+func TestPathsComplete(t *testing.T) {
+	for _, p := range backend("").Paths {
+		t.Run(p.Pattern, func(t *testing.T) {
+			if p.HelpSynopsis == "" || p.HelpDescription == "" {
+				t.Error("synopsis or description is missing")
+			}
+			if p.DisplayAttrs == nil || p.DisplayAttrs.OperationPrefix == "" {
+				t.Error("operation name is missing")
+			}
+			for name, field := range p.Fields {
+				if field.Description == "" {
+					t.Errorf("field %q has no description", name)
+				}
+			}
+			for op, handler := range p.Operations {
+				if len(handler.Properties().Responses) == 0 {
+					t.Errorf("operation %q declares no response", op)
+				}
+			}
+			if p.Operations[logical.DeleteOperation] != nil && (p.Operations[logical.CreateOperation] == nil || p.ExistenceCheck == nil) {
+				t.Error("a stored object needs a create operation and an existence check")
+			}
+			if p.Operations[logical.ListOperation] != nil && (p.Fields["after"] == nil || p.Fields["limit"] == nil) {
+				t.Error("the list is not paged")
+			}
+		})
 	}
 }

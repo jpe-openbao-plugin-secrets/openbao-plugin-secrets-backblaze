@@ -38,11 +38,12 @@ type fakeKey struct {
 
 // fakeB2 answers the key calls of the Backblaze API and keeps its keys in memory.
 type fakeB2 struct {
-	keys      map[string]fakeKey
-	made      int
-	rejectNew bool // refuse the login of every key made after the first one
-	failOnce  map[string]int
-	hidden    string // id of a key that is not in the list
+	keys          map[string]fakeKey
+	made          int
+	rejectNew     bool // refuse the login of every key made after the first one
+	failOnce      map[string]int
+	hidden        string // id of a key that is not in the list
+	oversizedCall string
 }
 
 func (f *fakeB2) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -55,6 +56,11 @@ func (f *fakeB2) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 	call := path.Base(r.URL.Path)
+	if call == f.oversizedCall && f.oversizedCall != "" {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(strings.Repeat("x", maxB2ResponseBytes+1)))
+		return
+	}
 	fail := func(status int, code string) {
 		w.WriteHeader(status)
 		fmt.Fprintf(w, `{"status":%d,"code":%q,"message":%q}`, status, code, code)
@@ -154,6 +160,14 @@ func newFakeEnv(t *testing.T) (*fakeB2, func(op logical.Operation, path string, 
 	return fake, func(op logical.Operation, path string, data map[string]any) (*logical.Response, error) {
 		return b.HandleRequest(env.Context, &logical.Request{Operation: op, Path: path, Storage: env.Storage, Data: data})
 	}, env
+}
+
+func TestB2ResponseTooLarge(t *testing.T) {
+	fake, _, env := newFakeEnv(t)
+	fake.oversizedCall = "b2_authorize_account"
+
+	_, err := env.Backend.(*backblazeB2Backend).getB2Client(env.Context, env.Storage)
+	require.ErrorContains(t, err, "B2 response exceeds 1 MiB")
 }
 
 func TestKeyExpiresAtBackblaze(t *testing.T) {

@@ -95,7 +95,7 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 	}
 
 	// Prove the new key before it replaces the old one
-	if _, err := b2client.NewClient(ctx, newKey.ID(), newKey.Secret()); err != nil {
+	if _, err := newB2APIClient(ctx, newKey.ID(), newKey.Secret()); err != nil {
 		return nil, errors.Join(fmt.Errorf("new application key does not work, the old one stays: %w", err), newKey.Delete(ctx))
 	}
 

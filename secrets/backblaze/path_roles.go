@@ -157,6 +157,8 @@ func (b *backblazeB2Backend) pathRolesCRUD() *framework.Path {
 				Responses: map[int][]framework.Response{
 					http.StatusNoContent: {{Description: "The role was created."}},
 				},
+				ForwardPerformanceStandby:   true,
+				ForwardPerformanceSecondary: true,
 			},
 			logical.ReadOperation: &framework.PathOperation{
 				Callback: b.pathRoleRead,
@@ -173,7 +175,7 @@ func (b *backblazeB2Backend) pathRolesCRUD() *framework.Path {
 							"bucket_name":     {Type: framework.TypeString, Description: "Optional restricted bucket name"},
 							"name_prefix":     {Type: framework.TypeString, Description: "Optional restricted file name prefix"},
 							"ttl":             {Type: framework.TypeDurationSecond, Description: "Default lease duration in seconds"},
-							"max_ttl":          {Type: framework.TypeDurationSecond, Description: "Maximum lease duration in seconds"},
+							"max_ttl":         {Type: framework.TypeDurationSecond, Description: "Maximum lease duration in seconds"},
 						},
 					}},
 					http.StatusNoContent: {{Description: "The role does not exist."}},
@@ -188,6 +190,8 @@ func (b *backblazeB2Backend) pathRolesCRUD() *framework.Path {
 				Responses: map[int][]framework.Response{
 					http.StatusNoContent: {{Description: "The role was updated."}},
 				},
+				ForwardPerformanceStandby:   true,
+				ForwardPerformanceSecondary: true,
 			},
 			logical.DeleteOperation: &framework.PathOperation{
 				Callback: b.pathRoleDelete,
@@ -198,6 +202,8 @@ func (b *backblazeB2Backend) pathRolesCRUD() *framework.Path {
 				Responses: map[int][]framework.Response{
 					http.StatusNoContent: {{Description: "The role was deleted."}},
 				},
+				ForwardPerformanceStandby:   true,
+				ForwardPerformanceSecondary: true,
 			},
 		},
 	}

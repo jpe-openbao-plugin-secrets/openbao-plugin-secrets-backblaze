@@ -40,10 +40,10 @@ bao read backblaze/creds/reader
 
 | Path | Operations | Result |
 | --- | --- | --- |
-| `config` | read, write, delete | The key of the engine; reading shows the key id, never the key |
+| `config` | read, create, update, delete | The key of the engine; reading shows the key id, never the key |
 | `config/rotate-root` | write | Replaces the key of the engine and deletes the old one |
 | `roles` | list | Names of the roles |
-| `roles/<name>` | read, write, delete | What a key may do and how long it lives |
+| `roles/<name>` | read, create, update, delete | What a key may do and how long it lives |
 | `creds/<name>` | read | A new application key as a lease; the end of the lease deletes the key |
 
 | Role field | Meaning |
@@ -56,6 +56,9 @@ bao read backblaze/creds/reader
 
 A field with an unknown name is refused. A new `max_ttl` counts for new keys only: the end of a key at Backblaze is set when
 the key is made.
+
+See [API paths and examples](docs/api.md) and [provider permissions](docs/permissions.md) for the complete interface and
+the management key's required capabilities.
 
 `writeKeys` [grants full access to the Backblaze B2 account](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities).
 So the engine's key, and every key of a role with `writeKeys`, is as strong as the account. Give the right to write `config`
