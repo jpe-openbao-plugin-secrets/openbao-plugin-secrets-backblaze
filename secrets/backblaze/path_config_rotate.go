@@ -19,7 +19,7 @@ func (b *backblazeB2Backend) pathConfigRotate() *framework.Path {
 	return &framework.Path{
 		Pattern:         "config/rotate-root",
 		HelpSynopsis:    "Rotate the Backblaze B2 application key.",
-		HelpDescription: "Replace the configured Backblaze B2 application key with a verified successor and delete the old key. It needs an account-wide key with listKeys, writeKeys, and deleteKeys capabilities, and returns no fields.",
+		HelpDescription: "Replace the configured Backblaze B2 application key with a verified successor and delete the old key. An open deletion is finished before another key is created. It needs an account-wide key with listKeys, writeKeys, and deleteKeys capabilities, and returns no fields.",
 		DisplayAttrs: &framework.DisplayAttributes{
 			OperationPrefix: "backblaze",
 			OperationSuffix: "root-key",
@@ -62,6 +62,20 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 	if err != nil {
 		return nil, err
 	}
+	if c.PendingApplicationKeyID != "" {
+		pendingID := c.PendingApplicationKeyID
+		if err := deleteB2ApplicationKey(ctx, client, pendingID); err != nil {
+			return nil, fmt.Errorf("failed to finish deletion of previous key %s: %w", pendingID, err)
+		}
+		c.PendingApplicationKeyID = ""
+		entry, err := logical.StorageEntryJSON(configStoragePath, c)
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate JSON configuration: %w", err)
+		}
+		if err := req.Storage.Put(ctx, entry); err != nil {
+			return nil, fmt.Errorf("previous key %s was deleted but its pending id could not be cleared: %w", pendingID, err)
+		}
+	}
 
 	// Save the old ApplicationKeyId so we can destroy it
 	oldApplicationKeyId := c.ApplicationKeyId
@@ -98,12 +112,13 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 	}
 
 	// Prove the new key before it replaces the old one
-	if _, err := newB2APIClient(ctx, newKey.ID(), newKey.Secret()); err != nil {
+	if _, _, err := newB2APIClient(ctx, newKey.ID(), newKey.Secret()); err != nil {
 		return nil, errors.Join(fmt.Errorf("new application key does not work, the old one stays: %w", err), newKey.Delete(ctx))
 	}
 
 	c.ApplicationKeyId = newKey.ID()
 	c.ApplicationKey = newKey.Secret()
+	c.PendingApplicationKeyID = oldApplicationKeyId
 
 	// Make a new storage entry
 	entry, err := logical.StorageEntryJSON(configStoragePath, c)
@@ -112,6 +127,7 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 	}
 
 	b.client = nil
+	b.accountID = ""
 
 	// And store it
 	if err := req.Storage.Put(ctx, entry); err != nil {
@@ -128,20 +144,34 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 		return nil, fmt.Errorf("the new key is stored, but its login failed and the old key %s is not deleted: %w", oldApplicationKeyId, err)
 	}
 
-	// Destroy old key
+	// Destroy old key, then clear the write-ahead id.
 	b.Logger().Info("Deleting previous key", "id", oldApplicationKeyId)
+	if err = oldKeys[0].Delete(ctx); err != nil {
+		b.Logger().Error("Error deleting old key", "error", err)
+		return nil, fmt.Errorf("the new key is in use, but the old key %s is not deleted: %w", oldApplicationKeyId, err)
+	}
 
-	// We *should* only get one, and *should* only get the
-	// one we asked for, but be safe
-	for _, key := range oldKeys {
-		b.Logger().Debug("Deleting old key, examining", "ID", key.ID())
-		if key.ID() == oldApplicationKeyId {
-			if err = key.Delete(ctx); err != nil {
-				b.Logger().Error("Error deleting old key", "error", err)
-				return nil, fmt.Errorf("the new key is in use, but the old key %s is not deleted: %w", oldApplicationKeyId, err)
-			}
-		}
+	c.PendingApplicationKeyID = ""
+	entry, err = logical.StorageEntryJSON(configStoragePath, c)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate JSON configuration: %w", err)
+	}
+	if err := req.Storage.Put(ctx, entry); err != nil {
+		return nil, fmt.Errorf("old key %s was deleted but its pending id could not be cleared: %w", oldApplicationKeyId, err)
 	}
 
 	return nil, nil
+}
+
+func deleteB2ApplicationKey(ctx context.Context, client *b2client.Client, id string) error {
+	keys, _, err := client.ListKeys(ctx, 1, id)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	for _, key := range keys {
+		if key.ID() == id {
+			return key.Delete(ctx)
+		}
+	}
+	return nil
 }

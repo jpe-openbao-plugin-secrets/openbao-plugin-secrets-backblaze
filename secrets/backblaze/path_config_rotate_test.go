@@ -24,7 +24,7 @@ func TestPathConfigRotateRoot(t *testing.T) {
 		envVarBackblazeB2ApplicationKey,
 	)
 
-	client, err := newB2APIClient(context.Background(), os.Getenv(envVarBackblazeB2ApplicationKeyID), os.Getenv(envVarBackblazeB2ApplicationKey))
+	client, _, err := newB2APIClient(context.Background(), os.Getenv(envVarBackblazeB2ApplicationKeyID), os.Getenv(envVarBackblazeB2ApplicationKey))
 
 	if err != nil {
 		t.Fatalf("Unable to create b2 client: %s", err)

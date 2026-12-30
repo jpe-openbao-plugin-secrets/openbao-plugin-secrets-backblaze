@@ -57,7 +57,7 @@ func (t b2HTTPClientTransport) RoundTrip(req *http.Request) (*http.Response, err
 	return t.client.Do(req)
 }
 
-func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey string) (*b2client.Client, error) {
+func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey string) (*b2client.Client, string, error) {
 	baseTransport := http.DefaultTransport
 	if transport, ok := baseTransport.(*http.Transport); ok {
 		baseTransport = transport.Clone()
@@ -69,12 +69,22 @@ func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey string
 	}
 
 	// Blazer accepts a transport rather than an HTTP client, so adapt the bounded client here.
-	return b2client.NewClient(ctx, applicationKeyID, applicationKey, b2client.Transport(b2HTTPClientTransport{client: httpClient}))
+	accountInfo := new(b2client.InMemoryAccountInfo)
+	client, err := b2client.NewClient(ctx, applicationKeyID, applicationKey,
+		b2client.Transport(b2HTTPClientTransport{client: httpClient}), b2client.WithAccountInfo(accountInfo))
+	if err != nil {
+		return nil, "", err
+	}
+	auth, ok := accountInfo.AuthData()
+	if !ok || auth.AccountID == "" {
+		return nil, "", errors.New("B2 authorization response is missing the account id")
+	}
+	return client, auth.AccountID, nil
 }
 
 // Call this to set a new b2client in the backend. The caller holds b.lock.
 func (b *backblazeB2Backend) newB2Client(ctx context.Context, applicationKeyID string, applicationKey string) error {
-	client, err := newB2APIClient(ctx, applicationKeyID, applicationKey)
+	client, accountID, err := newB2APIClient(ctx, applicationKeyID, applicationKey)
 
 	if err != nil {
 		b.Logger().Error("Error getting new b2 client", "error", err)
@@ -82,6 +92,7 @@ func (b *backblazeB2Backend) newB2Client(ctx context.Context, applicationKeyID s
 	}
 
 	b.client = client
+	b.accountID = accountID
 	return nil
 }
 
@@ -90,6 +101,13 @@ func (b *backblazeB2Backend) getB2Client(ctx context.Context, s logical.Storage)
 	b.lock.Lock()
 	defer b.lock.Unlock()
 	return b.getB2ClientLocked(ctx, s)
+}
+
+func (b *backblazeB2Backend) getB2ClientAndAccountID(ctx context.Context, s logical.Storage) (*b2client.Client, string, error) {
+	b.lock.Lock()
+	defer b.lock.Unlock()
+	client, err := b.getB2ClientLocked(ctx, s)
+	return client, b.accountID, err
 }
 
 // getB2ClientLocked is getB2Client for a caller that holds b.lock.

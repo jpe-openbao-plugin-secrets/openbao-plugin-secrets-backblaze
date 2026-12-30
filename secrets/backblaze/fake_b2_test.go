@@ -40,6 +40,7 @@ type fakeKey struct {
 type fakeB2 struct {
 	keys          map[string]fakeKey
 	made          int
+	accountID     string
 	rejectNew     bool // refuse the login of every key made after the first one
 	failOnce      map[string]int
 	hidden        string // id of a key that is not in the list
@@ -98,12 +99,15 @@ func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 			fail(http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		out(map[string]any{"accountId": "account", "authorizationToken": "token-" + id, "apiInfo": map[string]any{
+		out(map[string]any{"accountId": f.accountID, "authorizationToken": "token-" + id, "apiInfo": map[string]any{
 			"storageApi": map[string]any{"apiUrl": "https://b2.invalid", "downloadUrl": "https://b2.invalid"}}})
 	case "b2_create_key":
 		f.made++
 		k := in.fakeKey
 		k.ID, k.Secret = fmt.Sprintf("key-%03d", f.made), fmt.Sprintf("secret-%03d", f.made)
+		if k.Valid > 0 {
+			k.Expires = time.Now().Add(time.Duration(k.Valid) * time.Second).UnixMilli()
+		}
 		f.keys[k.ID] = k
 		out(k)
 	case "b2_list_buckets":
@@ -141,7 +145,8 @@ func newFakeEnv(t *testing.T) (*fakeB2, func(op logical.Operation, path string, 
 	fake := &fakeB2{
 		keys: map[string]fakeKey{"key-000": {ID: "key-000", Secret: "secret-000", Name: "engine",
 			Capabilities: []string{"writeKeys", "listKeys", "deleteKeys", "listBuckets"}}},
-		failOnce: map[string]int{},
+		accountID: "account",
+		failOnce:  map[string]int{},
 	}
 	real := http.DefaultTransport
 	http.DefaultTransport = fake
@@ -192,14 +197,16 @@ func TestKeyExpiresAtBackblaze(t *testing.T) {
 
 func TestRevoke(t *testing.T) {
 	for name, tc := range map[string]struct {
-		before func(*fakeB2, string)
-		fails  bool
+		before    func(*fakeB2, string)
+		accountID string
+		fails     bool
 	}{
-		"last key of the account":   {before: func(*fakeB2, string) {}},
-		"key already gone":          {before: func(f *fakeB2, id string) { delete(f.keys, id) }},
-		"expired login":             {before: func(f *fakeB2, _ string) { f.failOnce["b2_list_keys"] = http.StatusUnauthorized }},
-		"too many requests":         {before: func(f *fakeB2, _ string) { f.failOnce["b2_delete_key"] = http.StatusTooManyRequests }},
-		"other error is not hidden": {before: func(f *fakeB2, _ string) { f.failOnce["b2_list_keys"] = http.StatusBadRequest }, fails: true},
+		"last key of the account":      {before: func(*fakeB2, string) {}},
+		"key already gone":             {before: func(f *fakeB2, id string) { delete(f.keys, id) }},
+		"expired login":                {before: func(f *fakeB2, _ string) { f.failOnce["b2_list_keys"] = http.StatusUnauthorized }},
+		"too many requests":            {before: func(f *fakeB2, _ string) { f.failOnce["b2_delete_key"] = http.StatusTooManyRequests }},
+		"other error is not hidden":    {before: func(f *fakeB2, _ string) { f.failOnce["b2_list_keys"] = http.StatusBadRequest }, fails: true},
+		"different configured account": {before: func(*fakeB2, string) {}, accountID: "another-account", fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake, do, env := newFakeEnv(t)
@@ -207,11 +214,19 @@ func TestRevoke(t *testing.T) {
 			require.NoError(t, err)
 			id := resp.Data["application_key_id"].(string)
 			tc.before(fake, id)
+			if tc.accountID != "" {
+				fake.accountID = tc.accountID
+				env.Backend.(*backblazeB2Backend).reset()
+			}
 			_, err = env.Backend.HandleRequest(env.Context, &logical.Request{
 				Operation: logical.RevokeOperation, Storage: env.Storage, Secret: resp.Secret,
 			})
 			if tc.fails {
 				require.Error(t, err)
+				if tc.accountID != "" {
+					require.ErrorContains(t, err, "different Backblaze account")
+					require.Contains(t, fake.keys, id)
+				}
 				return
 			}
 			require.NoError(t, err)
@@ -223,18 +238,33 @@ func TestRevoke(t *testing.T) {
 
 func TestRotateRoot(t *testing.T) {
 	for name, tc := range map[string]struct {
-		before func(*fakeB2)
-		wantID string
+		before         func(*fakeB2)
+		wantID         string
+		retry, keyGone bool
 	}{
-		"new key replaces the old one": {func(*fakeB2) {}, "key-001"},
-		"new key cannot log in":        {func(f *fakeB2) { f.rejectNew = true }, "key-000"},
-		"new key cannot be made":       {func(f *fakeB2) { f.failOnce["b2_create_key"] = http.StatusBadRequest }, "key-000"},
+		"new key replaces the old one": {before: func(*fakeB2) {}, wantID: "key-001"},
+		"new key cannot log in":        {before: func(f *fakeB2) { f.rejectNew = true }, wantID: "key-000"},
+		"new key cannot be made":       {before: func(f *fakeB2) { f.failOnce["b2_create_key"] = http.StatusBadRequest }, wantID: "key-000"},
+		"delete retry succeeds":        {before: func(f *fakeB2) { f.failOnce["b2_delete_key"] = http.StatusBadRequest }, wantID: "key-002", retry: true},
+		"already deleted key counts":   {before: func(f *fakeB2) { f.failOnce["b2_delete_key"] = http.StatusBadRequest }, wantID: "key-002", retry: true, keyGone: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake, do, _ := newFakeEnv(t)
 			tc.before(fake)
 			_, err := do(logical.UpdateOperation, "config/rotate-root", nil)
-			require.Equal(t, tc.wantID == "key-000", err != nil, "error: %v", err)
+			if tc.retry {
+				require.ErrorContains(t, err, "key-000")
+				config, err := do(logical.ReadOperation, "config", nil)
+				require.NoError(t, err)
+				require.Equal(t, map[string]any{"application_key_id": "key-001", "pending_application_key_id": "key-000"}, config.Data)
+				if tc.keyGone {
+					delete(fake.keys, "key-000")
+				}
+				_, err = do(logical.UpdateOperation, "config/rotate-root", nil)
+				require.NoError(t, err)
+			} else {
+				require.Equal(t, tc.wantID == "key-000", err != nil, "error: %v", err)
+			}
 			require.Len(t, fake.keys, 1)
 			require.Contains(t, fake.keys, tc.wantID)
 
@@ -246,6 +276,25 @@ func TestRotateRoot(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestRenewDoesNotOutliveProviderKey(t *testing.T) {
+	fake, do, env := newFakeEnv(t)
+	_, err := do(logical.UpdateOperation, "roles/test-role", map[string]any{"max_ttl": 60})
+	require.NoError(t, err)
+	issued, err := do(logical.ReadOperation, "creds/test-role", nil)
+	require.NoError(t, err)
+	end := time.UnixMilli(fake.keys[issued.Data["application_key_id"].(string)].Expires)
+	_, err = do(logical.UpdateOperation, "roles/test-role", map[string]any{"max_ttl": 3600})
+	require.NoError(t, err)
+	renewStarted := time.Now()
+	renewed, err := env.Backend.HandleRequest(env.Context, &logical.Request{
+		Operation: logical.RenewOperation, Storage: env.Storage, Secret: issued.Secret,
+	})
+	require.NoError(t, err)
+	remaining := end.Sub(renewStarted)
+	require.Greater(t, renewed.Secret.TTL, time.Duration(0))
+	require.LessOrEqual(t, renewed.Secret.TTL, remaining)
 }
 
 func TestMissingConfig(t *testing.T) {

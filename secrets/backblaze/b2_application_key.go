@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	b2client "github.com/Backblaze/blazer/b2"
 	"github.com/openbao/openbao/sdk/v2/framework"
@@ -34,11 +35,11 @@ func (b *backblazeB2Backend) b2ApplicationsKey() *framework.Secret {
 }
 
 func (b *backblazeB2Backend) b2ApplicationKeyCreate(ctx context.Context, s logical.Storage,
-	keyName string, role backblazeB2RoleEntry) (*b2client.Key, error) {
+	keyName string, role backblazeB2RoleEntry) (*b2client.Key, string, error) {
 
-	client, err := b.getB2Client(ctx, s)
+	client, accountID, err := b.getB2ClientAndAccountID(ctx, s)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	// Set key options
@@ -59,7 +60,7 @@ func (b *backblazeB2Backend) b2ApplicationKeyCreate(ctx context.Context, s logic
 	if role.BucketName != "" {
 		bucket, err := client.Bucket(ctx, role.BucketName)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		// Set prefix if asked for
 		if role.NamePrefix != "" {
@@ -68,22 +69,22 @@ func (b *backblazeB2Backend) b2ApplicationKeyCreate(ctx context.Context, s logic
 
 		newKey, err := bucket.CreateKey(ctx, keyName, keyOpts...)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		return newKey, nil
+		return newKey, accountID, nil
 
 	}
 
 	newKey, err := client.CreateKey(ctx, keyName, keyOpts...)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return newKey, nil
+	return newKey, accountID, nil
 }
 
 func (b *backblazeB2Backend) b2ApplicationKeyRevoke(ctx context.Context, req *logical.Request, _ *framework.FieldData) (*logical.Response, error) {
 
-	client, err := b.getB2Client(ctx, req.Storage)
+	client, accountID, err := b.getB2ClientAndAccountID(ctx, req.Storage)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +99,15 @@ func (b *backblazeB2Backend) b2ApplicationKeyRevoke(ctx context.Context, req *lo
 	applicationKeyId, ok := applicationKeyIdRaw.(string)
 	if !ok {
 		return nil, fmt.Errorf("internal application_key_id is not a string")
+	}
+	if issuingAccountRaw, ok := req.Secret.InternalData["account_id"]; ok {
+		issuingAccountID, ok := issuingAccountRaw.(string)
+		if !ok {
+			return nil, errors.New("internal account_id is not a string")
+		}
+		if issuingAccountID != accountID {
+			return nil, errors.New("application key was issued by a different Backblaze account than the configured account")
+		}
 	}
 
 	// Find key
@@ -152,6 +162,23 @@ func (b *backblazeB2Backend) b2ApplicationKeyRenew(ctx context.Context, req *log
 	}
 	if roleEntry.MaxTTL > 0 {
 		resp.Secret.MaxTTL = roleEntry.MaxTTL
+	}
+	if expiresAtRaw, ok := req.Secret.InternalData["expires_at"]; ok {
+		expiresAtText, ok := expiresAtRaw.(string)
+		if !ok {
+			return nil, errors.New("internal expires_at is not a string")
+		}
+		expiresAt, err := time.Parse(time.RFC3339Nano, expiresAtText)
+		if err != nil {
+			return nil, fmt.Errorf("invalid internal expires_at: %w", err)
+		}
+		remaining := time.Until(expiresAt)
+		if remaining <= 0 {
+			return nil, errors.New("application key has expired")
+		}
+		if resp.Secret.TTL <= 0 || resp.Secret.TTL > remaining {
+			resp.Secret.TTL = remaining
+		}
 	}
 
 	return resp, nil

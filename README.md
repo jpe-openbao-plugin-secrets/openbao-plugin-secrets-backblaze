@@ -50,8 +50,8 @@ bao read backblaze/creds/reader
 
 | Path | Operations | Result |
 | --- | --- | --- |
-| `config` | read, create, update, delete | The key of the engine; reading shows the key id, never the key |
-| `config/rotate-root` | write | Replaces the key of the engine and deletes the old one |
+| `config` | read, create, update, delete | The active key id and any pending deletion id; never the key |
+| `config/rotate-root` | write | Replaces the engine key and finishes any pending old-key deletion first |
 | `roles` | list | Names of the roles |
 | `roles/<name>` | read, create, update, delete | What a key may do and how long it lives |
 | `creds/<name>` | read | A new application key as a lease; the end of the lease deletes the key |
@@ -64,8 +64,7 @@ bao read backblaze/creds/reader
 | `key_name_prefix` | Start of the key's name, `vault-` by default |
 | `ttl`, `max_ttl` | Lease times, below the maximum of the mount |
 
-A field with an unknown name is refused. A new `max_ttl` counts for new keys only: the end of a key at Backblaze is set when
-the key is made.
+A field with an unknown name is refused. `max_ttl` applies to new leases and renewals, but Backblaze key expiry stays fixed.
 
 See [API paths and examples](docs/api.md) and [provider permissions](docs/permissions.md) for the complete interface and
 the management key's required capabilities.
@@ -77,12 +76,9 @@ and `roles/*` to administrators only, and give everybody else `creds/<name>`.
 Backblaze gets an expiry with every key: the maximum lease time of the mount, or `max_ttl` when that is shorter. So a key
 ends there even when OpenBao cannot delete it. A lease whose key is already gone ends without an error.
 
-`config/rotate-root` logs in with the new key before it stores it. If that fails, the old key stays in use. After each
-rotation, list the keys with that name at Backblaze and look into any you do not know: a repeated request can make a second
-one.
+`config/rotate-root` verifies the new key before storing it, keeps the old key id until deletion succeeds, and finishes a pending deletion before the next rotation.
 
-End all leases before `config` moves to another account, because the engine deletes keys with the account in `config`. With
-the mount above, every key ends within a day anyway.
+End all leases before `config` moves to another account; revocation through a different account returns an error, and each key still ends at its Backblaze expiry.
 
 Leave `B2_LOG_LEVEL` unset for the plugin: from level 2 the Backblaze client logs its requests and answers, with keys redacted.
 

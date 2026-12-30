@@ -15,8 +15,9 @@ import (
 const configStoragePath = "config"
 
 type backblazeB2Config struct {
-	ApplicationKeyId string `json:"application_key_id"`
-	ApplicationKey   string `json:"application_key"`
+	ApplicationKeyId        string `json:"application_key_id"`
+	ApplicationKey          string `json:"application_key"`
+	PendingApplicationKeyID string `json:"pending_application_key_id,omitempty"`
 }
 
 // Define the CRU functions for the config path
@@ -24,7 +25,7 @@ func (b *backblazeB2Backend) pathConfigCRUD() *framework.Path {
 	return &framework.Path{
 		Pattern:         "config",
 		HelpSynopsis:    "Configure the Backblaze B2 connection.",
-		HelpDescription: "Store the Backblaze B2 application key id and secret. Both values are required; reads return only the key id.",
+		HelpDescription: "Store the Backblaze B2 application key id and secret. Both values are required; reads return the active key id and any pending deletion id.",
 		DisplayAttrs: &framework.DisplayAttributes{
 			OperationPrefix: "backblaze",
 			OperationSuffix: "configuration",
@@ -62,7 +63,8 @@ func (b *backblazeB2Backend) pathConfigCRUD() *framework.Path {
 					http.StatusOK: {{
 						Description: "The configured application key id.",
 						Fields: map[string]*framework.FieldSchema{
-							"application_key_id": {Type: framework.TypeString, Description: "Backblaze B2 application key id"},
+							"application_key_id":         {Type: framework.TypeString, Description: "Backblaze B2 application key id"},
+							"pending_application_key_id": {Type: framework.TypeString, Description: "Backblaze B2 application key id awaiting deletion"},
 						},
 					}},
 					http.StatusNoContent: {{Description: "No configuration is stored."}},
@@ -128,11 +130,11 @@ func (b *backblazeB2Backend) pathConfigRead(ctx context.Context, req *logical.Re
 		return nil, nil
 	}
 
-	return &logical.Response{
-		Data: map[string]any{
-			"application_key_id": config.ApplicationKeyId,
-		},
-	}, nil
+	data := map[string]any{"application_key_id": config.ApplicationKeyId}
+	if config.PendingApplicationKeyID != "" {
+		data["pending_application_key_id"] = config.PendingApplicationKeyID
+	}
+	return &logical.Response{Data: data}, nil
 }
 
 // Update the configuration
@@ -183,6 +185,7 @@ func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.R
 
 	// reset the client so the next invocation will pick up the new configuration
 	b.client = nil
+	b.accountID = ""
 
 	return nil, nil
 }
@@ -195,6 +198,7 @@ func (b *backblazeB2Backend) pathConfigDelete(ctx context.Context, req *logical.
 
 	if err == nil {
 		b.client = nil
+		b.accountID = ""
 	}
 
 	return nil, err

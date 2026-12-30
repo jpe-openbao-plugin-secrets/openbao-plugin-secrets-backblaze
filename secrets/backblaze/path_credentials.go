@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 	"uuid"
 
 	"github.com/openbao/openbao/sdk/v2/framework"
@@ -80,9 +81,13 @@ func (b *backblazeB2Backend) pathKeyRead(ctx context.Context, req *logical.Reque
 	newKeyName := fmt.Sprintf("%s%s", role.KeyNamePrefix, name)
 
 	// Generate key
-	newKey, err := b.b2ApplicationKeyCreate(ctx, req.Storage, newKeyName, *role)
+	newKey, accountID, err := b.b2ApplicationKeyCreate(ctx, req.Storage, newKeyName, *role)
 	if err != nil {
 		return nil, err
+	}
+	expiresAt := newKey.Expires()
+	if expiresAt.IsZero() {
+		return nil, errors.Join(errors.New("new application key has no expiration"), newKey.Delete(ctx))
 	}
 
 	// Gin up response
@@ -92,6 +97,8 @@ func (b *backblazeB2Backend) pathKeyRead(ctx context.Context, req *logical.Reque
 	}, map[string]any{
 		"application_key_id": newKey.ID(),
 		"role":               roleName,
+		"account_id":         accountID,
+		"expires_at":         expiresAt.Format(time.RFC3339Nano),
 	})
 
 	if role.TTL > 0 {

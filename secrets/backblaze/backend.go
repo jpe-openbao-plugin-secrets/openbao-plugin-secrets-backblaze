@@ -17,7 +17,8 @@ import (
 type backblazeB2Backend struct {
 	*framework.Backend
 
-	client *b2client.Client
+	client    *b2client.Client
+	accountID string
 
 	// lock guards client and config changes, and serializes role updates.
 	lock sync.Mutex
@@ -102,6 +103,7 @@ func (b *backblazeB2Backend) reset() {
 	b.lock.Lock()
 	defer b.lock.Unlock()
 	b.client = nil
+	b.accountID = ""
 }
 
 func (b *backblazeB2Backend) invalidate(_ context.Context, key string) {
