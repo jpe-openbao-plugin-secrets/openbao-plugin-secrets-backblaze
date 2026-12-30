@@ -40,6 +40,7 @@ type fakeKey struct {
 type fakeB2 struct {
 	keys          map[string]fakeKey
 	made          int
+	keyEvents     []string
 	accountID     string
 	rejectNew     bool // refuse the login of every key made after the first one
 	failOnce      map[string]int
@@ -109,6 +110,7 @@ func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 			k.Expires = time.Now().Add(time.Duration(k.Valid) * time.Second).UnixMilli()
 		}
 		f.keys[k.ID] = k
+		f.keyEvents = append(f.keyEvents, "create:"+k.ID)
 		out(k)
 	case "b2_list_buckets":
 		out(map[string]any{"buckets": []map[string]any{{"bucketId": "bucket-id", "bucketName": "example-bucket", "bucketType": "allPrivate"}}})
@@ -133,6 +135,7 @@ func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 			return
 		}
 		delete(f.keys, in.ID)
+		f.keyEvents = append(f.keyEvents, "delete:"+in.ID)
 		out(map[string]any{})
 	default:
 		fail(http.StatusNotFound, "not_found")
@@ -493,6 +496,44 @@ func TestRotateRootNamesTheKeyItCouldNotDelete(t *testing.T) {
 	_, err := do(logical.UpdateOperation, "config/rotate-root", nil)
 	require.ErrorContains(t, err, "key-000")
 	require.NotContains(t, err.Error(), "secret-")
+}
+
+func TestRotateRootAfterRestoringPendingKey(t *testing.T) {
+	fake, do, _ := newFakeEnv(t)
+	fake.failOnce["b2_delete_key"] = http.StatusBadRequest
+
+	_, err := do(logical.UpdateOperation, "config/rotate-root", nil)
+	require.ErrorContains(t, err, "key-000")
+
+	config, err := do(logical.ReadOperation, "config", nil)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"application_key_id": "key-001", "pending_application_key_id": "key-000"}, config.Data)
+
+	_, err = do(logical.UpdateOperation, "config", map[string]any{
+		"application_key_id": "key-000",
+		"application_key":    "secret-000",
+	})
+	require.NoError(t, err)
+	config, err = do(logical.ReadOperation, "config", nil)
+	require.NoError(t, err)
+	require.Equal(t, "key-000", config.Data["application_key_id"])
+	require.Contains(t, fake.keys, "key-000")
+
+	_, err = do(logical.UpdateOperation, "config/rotate-root", nil)
+	require.NoError(t, err)
+	createSuccessor := slices.Index(fake.keyEvents, "create:key-002")
+	deleteInUse := slices.Index(fake.keyEvents, "delete:key-000")
+	require.GreaterOrEqual(t, createSuccessor, 0)
+	require.GreaterOrEqual(t, deleteInUse, 0)
+	require.Less(t, createSuccessor, deleteInUse)
+
+	issued, err := do(logical.ReadOperation, "creds/test-role", nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, issued.Data["application_key_id"])
+	require.Contains(t, fake.keys, issued.Data["application_key_id"])
+	config, err = do(logical.ReadOperation, "config", nil)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"application_key_id": "key-002"}, config.Data)
 }
 
 func TestUnknownFieldsAreRefused(t *testing.T) {

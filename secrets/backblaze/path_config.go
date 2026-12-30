@@ -167,6 +167,10 @@ func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.R
 		if applicationKey, ok := data.GetOk("application_key"); ok {
 			config.ApplicationKey = applicationKey.(string)
 		}
+		if config.PendingApplicationKeyID == config.ApplicationKeyId {
+			// The active key must not remain queued for deletion.
+			config.PendingApplicationKeyID = ""
+		}
 
 		if config.ApplicationKeyId == "" || config.ApplicationKey == "" {
 			return errors.New("both application_key_id and application_key must be set")
