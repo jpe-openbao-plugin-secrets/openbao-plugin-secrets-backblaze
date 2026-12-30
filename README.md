@@ -76,9 +76,11 @@ and `roles/*` to administrators only, and give everybody else `creds/<name>`.
 Backblaze gets an expiry with every key: the maximum lease time of the mount, or `max_ttl` when that is shorter. So a key
 ends there even when OpenBao cannot delete it. A lease whose key is already gone ends without an error.
 
-`config/rotate-root` verifies the new key before storing it, keeps the old key id until deletion succeeds, and finishes a pending deletion before the next rotation.
+`config/rotate-root` verifies the new key before storing it, keeps the old key id until deletion succeeds, and
+finishes a pending deletion before the next rotation.
 
-End all leases before `config` moves to another account; revocation through a different account returns an error, and each key still ends at its Backblaze expiry.
+End all leases before `config` moves to another account; revocation through a different account returns an error, and
+each key still ends at its Backblaze expiry.
 
 Leave `B2_LOG_LEVEL` unset for the plugin: from level 2 the Backblaze client logs its requests and answers, with keys redacted.
 
