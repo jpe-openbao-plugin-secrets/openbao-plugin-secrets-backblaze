@@ -97,12 +97,7 @@ func TestPathConfigRotateRoot(t *testing.T) {
 		t.Fatal("old and new application keys are equal after rotate-root, it shouldn't be")
 	}
 
-	keys, _, err := client.ListKeys(context.Background(), 1, config.ApplicationKeyId)
-	for _, currentKey := range keys {
-		if currentKey.ID() == config.ApplicationKeyId {
-			if err = currentKey.Delete(context.Background()); err != nil {
-				t.Errorf("Unable to delete rotated key: %s", err)
-			}
-		}
+	if err := deleteB2ApplicationKey(context.Background(), client, config.ApplicationKeyId); err != nil {
+		t.Fatal(err)
 	}
 }

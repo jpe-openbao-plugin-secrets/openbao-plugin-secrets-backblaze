@@ -25,6 +25,9 @@ type boundedResponseTransport struct {
 }
 
 func (t boundedResponseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" {
+		return nil, errors.New("B2 requires HTTPS")
+	}
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
 		return nil, err
@@ -64,8 +67,9 @@ func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey string
 	}
 
 	httpClient := &http.Client{
-		Transport: boundedResponseTransport{base: baseTransport},
-		Timeout:   b2HTTPTimeout,
+		Transport:     boundedResponseTransport{base: baseTransport},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Timeout:       b2HTTPTimeout,
 	}
 
 	// Blazer accepts a transport rather than an HTTP client, so adapt the bounded client here.

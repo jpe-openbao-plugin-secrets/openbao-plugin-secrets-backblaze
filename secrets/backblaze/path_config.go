@@ -120,7 +120,10 @@ func (b *backblazeB2Backend) pathConfigExistenceCheck(ctx context.Context, req *
 }
 
 // Read the current configuration
-func (b *backblazeB2Backend) pathConfigRead(ctx context.Context, req *logical.Request, _ *framework.FieldData) (*logical.Response, error) {
+func (b *backblazeB2Backend) pathConfigRead(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+	if resp := refuseUnknownFields(req, d); resp != nil {
+		return resp, nil
+	}
 	config, err := b.getConfig(ctx, req.Storage)
 	if err != nil {
 		return nil, err
@@ -160,6 +163,7 @@ func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.R
 			config = new(backblazeB2Config)
 		}
 
+		activeID := config.ApplicationKeyId
 		if applicationKeyID, ok := data.GetOk("application_key_id"); ok {
 			config.ApplicationKeyId = applicationKeyID.(string)
 		}
@@ -167,9 +171,9 @@ func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.R
 		if applicationKey, ok := data.GetOk("application_key"); ok {
 			config.ApplicationKey = applicationKey.(string)
 		}
-		if config.PendingApplicationKeyID == config.ApplicationKeyId {
-			// The active key must not remain queued for deletion.
-			config.PendingApplicationKeyID = ""
+		if config.ApplicationKeyId != activeID && config.ApplicationKeyId == config.PendingApplicationKeyID {
+			// The active key must not remain queued for deletion; the key it replaces takes that place.
+			config.PendingApplicationKeyID = activeID
 		}
 
 		if config.ApplicationKeyId == "" || config.ApplicationKey == "" {
@@ -194,11 +198,21 @@ func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.R
 	return nil, nil
 }
 
-func (b *backblazeB2Backend) pathConfigDelete(ctx context.Context, req *logical.Request, _ *framework.FieldData) (*logical.Response, error) {
+func (b *backblazeB2Backend) pathConfigDelete(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+	if resp := refuseUnknownFields(req, d); resp != nil {
+		return resp, nil
+	}
 	b.lock.Lock()
 	defer b.lock.Unlock()
 
-	err := req.Storage.Delete(ctx, configStoragePath)
+	config, err := b.getConfig(ctx, req.Storage)
+	if err != nil {
+		return nil, err
+	}
+	if config != nil && config.PendingApplicationKeyID != "" {
+		return logical.ErrorResponse("finish pending rotation before deleting config"), nil
+	}
+	err = req.Storage.Delete(ctx, configStoragePath)
 
 	if err == nil {
 		b.client = nil

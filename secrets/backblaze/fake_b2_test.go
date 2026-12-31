@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openbao/openbao/sdk/v2/framework"
 	"github.com/openbao/openbao/sdk/v2/helper/consts"
 	"github.com/openbao/openbao/sdk/v2/logical"
 	"github.com/stretchr/testify/require"
@@ -43,6 +44,8 @@ type fakeB2 struct {
 	keyEvents     []string
 	accountID     string
 	rejectNew     bool // refuse the login of every key made after the first one
+	loseCreate    bool
+	redirect      bool
 	failOnce      map[string]int
 	hidden        string // id of a key that is not in the list
 	oversizedCall string
@@ -95,6 +98,12 @@ func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 
 	switch call {
 	case "b2_authorize_account":
+		if f.redirect {
+			f.redirect = false
+			w.Header().Set("Location", "/b2_authorize_account")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
 		id, secret, _ := r.BasicAuth()
 		if k, ok := f.keys[id]; !ok || k.Secret != secret || (f.rejectNew && id != "key-000") {
 			fail(http.StatusUnauthorized, "unauthorized")
@@ -111,6 +120,10 @@ func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 		}
 		f.keys[k.ID] = k
 		f.keyEvents = append(f.keyEvents, "create:"+k.ID)
+		if f.loseCreate {
+			fail(http.StatusBadRequest, "lost_response")
+			return
+		}
 		out(k)
 	case "b2_list_buckets":
 		out(map[string]any{"buckets": []map[string]any{{"bucketId": "bucket-id", "bucketName": "example-bucket", "bucketType": "allPrivate"}}})
@@ -170,6 +183,21 @@ func newFakeEnv(t *testing.T) (*fakeB2, func(op logical.Operation, path string, 
 	}, env
 }
 
+func TestB2RequiresHTTPS(t *testing.T) {
+	req, err := http.NewRequest(http.MethodGet, "http://b2.invalid", nil)
+	require.NoError(t, err)
+	_, err = (boundedResponseTransport{base: &fakeB2{}}).RoundTrip(req)
+	require.ErrorContains(t, err, "HTTPS")
+}
+
+func TestB2RefusesRedirect(t *testing.T) {
+	fake, _, env := newFakeEnv(t)
+	fake.redirect = true
+	_, _, err := newB2APIClient(env.Context, env.ApplicationKeyID, env.ApplicationKey)
+	require.Error(t, err)
+	require.False(t, fake.redirect)
+}
+
 func TestB2ResponseTooLarge(t *testing.T) {
 	fake, _, env := newFakeEnv(t)
 	fake.oversizedCall = "b2_authorize_account"
@@ -194,6 +222,8 @@ func TestKeyExpiresAtBackblaze(t *testing.T) {
 			resp, err := do(logical.ReadOperation, "creds/test-role", nil)
 			require.NoError(t, err)
 			require.Equal(t, int(tc.want.Seconds()), fake.keys[resp.Data["application_key_id"].(string)].Valid)
+			require.Positive(t, resp.Secret.MaxTTL)
+			require.LessOrEqual(t, resp.Secret.MaxTTL, tc.want)
 		})
 	}
 }
@@ -288,6 +318,8 @@ func TestRenewDoesNotOutliveProviderKey(t *testing.T) {
 	issued, err := do(logical.ReadOperation, "creds/test-role", nil)
 	require.NoError(t, err)
 	end := time.UnixMilli(fake.keys[issued.Data["application_key_id"].(string)].Expires)
+	start := end.Add(-time.Minute).Truncate(time.Second)
+	issued.Secret.IssueTime = start
 	_, err = do(logical.UpdateOperation, "roles/test-role", map[string]any{"max_ttl": 3600})
 	require.NoError(t, err)
 	renewStarted := time.Now()
@@ -298,6 +330,10 @@ func TestRenewDoesNotOutliveProviderKey(t *testing.T) {
 	remaining := end.Sub(renewStarted)
 	require.Greater(t, renewed.Secret.TTL, time.Duration(0))
 	require.LessOrEqual(t, renewed.Secret.TTL, remaining)
+	lease := renewed.Secret
+	ttl, _, err := framework.CalculateTTL(env.Backend.System(), time.Hour, lease.TTL, 0, lease.MaxTTL, 0, start)
+	require.NoError(t, err)
+	require.LessOrEqual(t, ttl, end.Sub(renewStarted.Truncate(time.Second)))
 }
 
 func TestMissingConfig(t *testing.T) {
@@ -337,13 +373,16 @@ func TestRotateRootRefusesTheMasterKey(t *testing.T) {
 	require.Equal(t, 1, fake.made)
 }
 
-// brokenStorage refuses every write. With late set, the write arrives all the same.
+// Fail the configuration write after the WAL has been stored.
 type brokenStorage struct {
 	logical.Storage
 	late bool
 }
 
 func (s brokenStorage) Put(ctx context.Context, entry *logical.StorageEntry) error {
+	if entry.Key != configStoragePath {
+		return s.Storage.Put(ctx, entry)
+	}
 	if s.late {
 		_ = s.Storage.Put(ctx, entry)
 	}
@@ -518,9 +557,22 @@ func TestRotateRootAfterRestoringPendingKey(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "key-000", config.Data["application_key_id"])
 	require.Contains(t, fake.keys, "key-000")
+	require.Equal(t, "key-001", config.Data["pending_application_key_id"])
+	// A replacement for a dead active key is accepted and keeps the deletion record.
+	for _, id := range []string{"other", "key-000"} {
+		_, err = do(logical.UpdateOperation, "config", map[string]any{"application_key_id": id})
+		require.NoError(t, err)
+		config, err = do(logical.ReadOperation, "config", nil)
+		require.NoError(t, err)
+		require.Equal(t, "key-001", config.Data["pending_application_key_id"])
+	}
+	resp, err := do(logical.DeleteOperation, "config", nil)
+	require.NoError(t, err)
+	require.ErrorContains(t, resp.Error(), "pending")
 
 	_, err = do(logical.UpdateOperation, "config/rotate-root", nil)
 	require.NoError(t, err)
+	require.NotContains(t, fake.keys, "key-001")
 	createSuccessor := slices.Index(fake.keyEvents, "create:key-002")
 	deleteInUse := slices.Index(fake.keyEvents, "delete:key-000")
 	require.GreaterOrEqual(t, createSuccessor, 0)
@@ -534,6 +586,46 @@ func TestRotateRootAfterRestoringPendingKey(t *testing.T) {
 	config, err = do(logical.ReadOperation, "config", nil)
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{"application_key_id": "key-002"}, config.Data)
+}
+
+func TestRollbackRotation(t *testing.T) {
+	fake, do, env := newFakeEnv(t)
+	fake.loseCreate = true
+	http.DefaultTransport = &pausedB2{fake: fake, pause: func(call string) {
+		if call == "b2_create_key" {
+			ids, err := framework.ListWAL(env.Context, env.Storage)
+			require.NoError(t, err)
+			require.Len(t, ids, 1)
+		}
+	}}
+	_, err := do(logical.UpdateOperation, "config/rotate-root", nil)
+	require.Error(t, err)
+	require.Contains(t, fake.keys, "key-001")
+	require.NotEqual(t, fake.keys["key-000"].Name, fake.keys["key-001"].Name)
+	rollback := func() {
+		resp, err := env.Backend.HandleRequest(env.Context, &logical.Request{
+			Operation: logical.RollbackOperation, Storage: env.Storage, Data: map[string]any{"immediate": true},
+		})
+		require.NoError(t, err)
+		require.Nil(t, resp)
+	}
+	rollback()
+	require.NotContains(t, fake.keys, "key-001")
+	require.Contains(t, fake.keys, "key-000")
+
+	fake.loseCreate = false
+	env.Storage = brokenStorage{env.Storage, true}
+	_, err = do(logical.UpdateOperation, "config/rotate-root", nil)
+	require.ErrorContains(t, err, "storage refused")
+	pending := fake.keys["key-000"]
+	pending.Name = fake.keys["key-002"].Name
+	fake.keys[pending.ID] = pending
+	rollback()
+	require.Contains(t, fake.keys, "key-002")
+	require.Contains(t, fake.keys, "key-000")
+	ids, err := framework.ListWAL(env.Context, env.Storage)
+	require.NoError(t, err)
+	require.Empty(t, ids)
 }
 
 func TestUnknownFieldsAreRefused(t *testing.T) {
@@ -556,6 +648,8 @@ func TestUnknownFieldsAreRefused(t *testing.T) {
 	}
 	for path, op := range map[string]logical.Operation{
 		"config/rotate-root": logical.UpdateOperation,
+		"config":             logical.ReadOperation,
+		"roles/test-role":    logical.ReadOperation,
 		"creds/reader":       logical.ReadOperation,
 		"roles/":             logical.ListOperation,
 	} {
@@ -567,5 +661,14 @@ func TestUnknownFieldsAreRefused(t *testing.T) {
 			require.ErrorContains(t, resp.Error(), "tll")
 			require.Equal(t, made, fake.made, "a key was made")
 		})
+	}
+	for _, path := range []string{"config", "roles/test-role"} {
+		_, do, _ := newFakeEnv(t)
+		resp, err := do(logical.DeleteOperation, path, map[string]any{"typo": true})
+		require.NoError(t, err)
+		require.ErrorContains(t, resp.Error(), "typo")
+		after, err := do(logical.ReadOperation, path, nil)
+		require.NoError(t, err)
+		require.NotNil(t, after)
 	}
 }

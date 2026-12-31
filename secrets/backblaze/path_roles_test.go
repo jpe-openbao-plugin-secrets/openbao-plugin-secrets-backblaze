@@ -4,6 +4,7 @@ package backblaze
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"sync"
 	"testing"
@@ -150,13 +151,50 @@ func TestRole(t *testing.T) {
 		require.Equal(t, resp.Data["key_name_prefix"], testKeyNamePrefix)
 		require.Equal(t, resp.Data["bucket_name"], testBucketName)
 		require.Equal(t, resp.Data["name_prefix"], testNamePrefix)
+		require.Equal(t, float64(60), resp.Data["ttl"])
+		require.Equal(t, float64(18000), resp.Data["max_ttl"])
 	})
 
 	t.Run("Delete User Role", func(t *testing.T) {
 		_, err := testTokenRoleDelete(t, b, s, testRoleName)
 
 		require.NoError(t, err)
+		resp, err := testTokenRoleRead(t, b, s, testRoleName)
+		require.NoError(t, err)
+		require.Nil(t, resp)
 	})
+}
+
+type roleDeleteStorage struct {
+	logical.Storage
+	b *backblazeB2Backend
+}
+
+func (s roleDeleteStorage) Delete(ctx context.Context, key string) error {
+	if s.b.lock.TryLock() {
+		s.b.lock.Unlock()
+		return errors.New("role delete bypassed the writer lock")
+	}
+	return s.Storage.Delete(ctx, key)
+}
+
+func TestRoleDeleteHoldsWriterLock(t *testing.T) {
+	b, s := getTestBackend(t)
+	_, err := testTokenRoleDelete(t, b, roleDeleteStorage{s, b}, testRoleName)
+	require.NoError(t, err)
+}
+
+func TestLiteralPrefix(t *testing.T) {
+	b, s := getTestBackend(t)
+	_, err := testTokenRoleCreate(t, b, s, testRoleName, map[string]any{
+		"capabilities": testApplicationKeyCapabilities,
+		"bucket_name":  testBucketName,
+		"name_prefix":  "reports ",
+	})
+	require.NoError(t, err)
+	resp, err := testTokenRoleRead(t, b, s, testRoleName)
+	require.NoError(t, err)
+	require.Equal(t, "reports ", resp.Data["name_prefix"])
 }
 
 func TestRoleListStartsAfterCursor(t *testing.T) {

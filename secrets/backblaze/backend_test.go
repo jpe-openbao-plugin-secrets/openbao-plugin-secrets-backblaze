@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/go-hclog"
@@ -160,6 +161,15 @@ func skipIfMissingEnvVars(t *testing.T, envVars ...string) {
 	}
 }
 
+func TestReleaseVersion(t *testing.T) {
+	config, err := os.ReadFile("../../.config/goreleaser.yml")
+	require.NoError(t, err)
+	_, flags, ok := strings.Cut(string(config), "main.version=")
+	require.True(t, ok)
+	version, _, _ := strings.Cut(flags, "\n")
+	require.Equal(t, "v1.2.3", backend(strings.ReplaceAll(version, "{{ .Version }}", "1.2.3")).RunningVersion)
+}
+
 // TestPathsComplete checks that every path carries what the API documentation and policies need.
 func TestPathsComplete(t *testing.T) {
 	names := map[string]bool{}
@@ -190,7 +200,10 @@ func TestPathsComplete(t *testing.T) {
 				}
 				names[name] = true
 			}
-			if p.Operations[logical.DeleteOperation] != nil && (p.Operations[logical.CreateOperation] == nil || p.ExistenceCheck == nil) {
+			if p.Operations[logical.CreateOperation] != nil && p.ExistenceCheck == nil {
+				t.Error("create needs an existence check")
+			}
+			if p.Operations[logical.DeleteOperation] != nil && p.Operations[logical.CreateOperation] == nil {
 				t.Error("a stored object needs a create operation and an existence check")
 			}
 			if p.Operations[logical.ListOperation] != nil && (p.Fields["after"] == nil || p.Fields["limit"] == nil) {

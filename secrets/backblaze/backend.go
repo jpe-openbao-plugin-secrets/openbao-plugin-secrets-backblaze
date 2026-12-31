@@ -71,6 +71,7 @@ func backend(version string) *backblazeB2Backend {
 		Secrets: []*framework.Secret{
 			b.b2ApplicationsKey(),
 		},
+		WALRollback: b.rollbackRotation,
 		BackendType: logical.TypeLogical,
 		Invalidate:  b.invalidate,
 	}

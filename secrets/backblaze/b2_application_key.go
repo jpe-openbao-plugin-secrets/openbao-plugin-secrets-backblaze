@@ -172,9 +172,18 @@ func (b *backblazeB2Backend) b2ApplicationKeyRenew(ctx context.Context, req *log
 		if err != nil {
 			return nil, fmt.Errorf("invalid internal expires_at: %w", err)
 		}
-		remaining := time.Until(expiresAt)
+		remaining := time.Until(expiresAt).Truncate(time.Second)
 		if remaining <= 0 {
 			return nil, errors.New("application key has expired")
+		}
+		if !resp.Secret.IssueTime.IsZero() {
+			limit := expiresAt.Sub(resp.Secret.IssueTime).Truncate(time.Second)
+			if limit <= 0 {
+				return nil, errors.New("application key lifetime is below one second")
+			}
+			if resp.Secret.MaxTTL <= 0 || resp.Secret.MaxTTL > limit {
+				resp.Secret.MaxTTL = limit
+			}
 		}
 		if resp.Secret.TTL <= 0 || resp.Secret.TTL > remaining {
 			resp.Secret.TTL = remaining
