@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"uuid"
 
 	b2client "github.com/Backblaze/blazer/b2"
 	"github.com/openbao/openbao/sdk/v2/framework"
@@ -80,7 +81,7 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 	// Save the old ApplicationKeyId so we can destroy it
 	oldApplicationKeyId := c.ApplicationKeyId
 
-	// Look up the old key to get the key name
+	// Check the key before copying its capabilities.
 	oldKeys, _, err := client.ListKeys(ctx, 1, oldApplicationKeyId)
 	if err != nil && !errors.Is(err, io.EOF) { // io.EOF comes along with the last key
 		b.Logger().Error("Error looking up previous application key", "error", err)
@@ -96,7 +97,11 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 		return nil, errors.New("the configured key is limited to a bucket or a prefix: make its successor by hand and write it to config")
 	}
 
-	oldKeyName := oldKeys[0].Name()
+	newName := "rotate-" + uuid.New().String()
+	walID, err := framework.PutWAL(ctx, req.Storage, "rotate-root", map[string]string{"account": b.accountID, "name": newName})
+	if err != nil {
+		return nil, err
+	}
 
 	// Set new key options
 	var opts []b2client.KeyOption
@@ -106,9 +111,9 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 	}
 
 	// Create new key
-	newKey, err := client.CreateKey(ctx, oldKeyName, opts...)
+	newKey, err := client.CreateKey(ctx, newName, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("no new key, the old one stays; if the answer was lost, Backblaze lists an unused key named %q that can be deleted: %w", oldKeyName, err)
+		return nil, fmt.Errorf("create replacement key: %w", err)
 	}
 
 	// Prove the new key before it replaces the old one
@@ -139,6 +144,10 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 		return nil, err
 	}
 
+	if err := framework.DeleteWAL(ctx, req.Storage, walID); err != nil {
+		return nil, err
+	}
+
 	// Replace client
 	if _, err = b.getB2ClientLocked(ctx, req.Storage); err != nil {
 		return nil, fmt.Errorf("the new key is stored, but its login failed and the old key %s is not deleted: %w", oldApplicationKeyId, err)
@@ -161,6 +170,49 @@ func (b *backblazeB2Backend) pathConfigRotateRootUpdate(ctx context.Context, req
 	}
 
 	return nil, nil
+}
+
+func (b *backblazeB2Backend) rollbackRotation(ctx context.Context, req *logical.Request, kind string, data any) error {
+	record, ok := data.(map[string]any)
+	name, _ := record["name"].(string)
+	if kind != "rotate-root" || !ok || name == "" {
+		return errors.New("invalid rotation record")
+	}
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
+	c, err := b.getConfig(ctx, req.Storage)
+	if err != nil {
+		return err
+	}
+	if c == nil {
+		return errors.New("rotation recovery needs configuration")
+	}
+	client, err := b.getB2ClientLocked(ctx, req.Storage)
+	if err != nil {
+		return err
+	}
+	if record["account"] != b.accountID {
+		return errors.New("restore the issuing account for rotation recovery")
+	}
+	cursor := ""
+	for {
+		keys, next, err := client.ListKeys(ctx, 100, cursor)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		for _, key := range keys {
+			if key.Name() == name && key.ID() != c.ApplicationKeyId && key.ID() != c.PendingApplicationKeyID {
+				if err := key.Delete(ctx); err != nil {
+					return err
+				}
+			}
+		}
+		if next == "" {
+			return nil
+		}
+		cursor = next
+	}
 }
 
 func deleteB2ApplicationKey(ctx context.Context, client *b2client.Client, id string) error {

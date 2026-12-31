@@ -105,7 +105,12 @@ func (b *backblazeB2Backend) pathKeyRead(ctx context.Context, req *logical.Reque
 		resp.Secret.TTL = role.TTL
 	}
 
-	if role.MaxTTL > 0 {
+	remaining := time.Until(expiresAt).Truncate(time.Second)
+	if remaining <= 0 {
+		return nil, errors.Join(errors.New("application key expires too soon"), newKey.Delete(ctx))
+	}
+	resp.Secret.MaxTTL = remaining
+	if role.MaxTTL > 0 && role.MaxTTL < remaining {
 		resp.Secret.MaxTTL = role.MaxTTL
 	}
 

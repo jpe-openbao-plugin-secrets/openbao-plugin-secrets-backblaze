@@ -224,6 +224,9 @@ func (b *backblazeB2Backend) pathRoleExistsCheck(ctx context.Context, req *logic
 
 // pathRoleRead reads information on a current role
 func (b *backblazeB2Backend) pathRoleRead(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+	if resp := refuseUnknownFields(req, d); resp != nil {
+		return resp, nil
+	}
 	entry, err := b.getRole(ctx, req.Storage, d.Get("role").(string))
 
 	if err != nil {
@@ -281,6 +284,9 @@ func (b *backblazeB2Backend) pathRoleWrite(ctx context.Context, req *logical.Req
 			nv := ""
 			if ok {
 				nv = strings.TrimSpace(v.(string))
+				if key == "name_prefix" && nv != "" {
+					nv = v.(string)
+				}
 			} else if !roleExists {
 				v := d.GetDefaultOrZero(key)
 				nv = strings.TrimSpace(v.(string))
@@ -354,6 +360,12 @@ func (b *backblazeB2Backend) pathRoleWrite(ctx context.Context, req *logical.Req
 
 // pathRoleDelete deletes a role
 func (b *backblazeB2Backend) pathRoleDelete(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
+	if resp := refuseUnknownFields(req, d); resp != nil {
+		return resp, nil
+	}
+	b.lock.Lock()
+	defer b.lock.Unlock()
+
 	roleName := d.Get("role").(string)
 	if roleName == "" {
 		return logical.ErrorResponse("missing role"), nil
