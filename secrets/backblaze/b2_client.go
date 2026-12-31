@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+package backblaze
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	b2client "github.com/Backblaze/blazer/b2"
+	"github.com/openbao/openbao/sdk/v2/logical"
+)
+
+const (
+	maxB2ResponseBytes = 1 << 20
+	b2HTTPTimeout      = 30 * time.Second
+)
+
+type boundedResponseTransport struct {
+	base http.RoundTripper
+}
+
+func (t boundedResponseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" {
+		return nil, errors.New("B2 requires HTTPS")
+	}
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Body == nil {
+		return resp, nil
+	}
+
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxB2ResponseBytes+1))
+	closeErr := resp.Body.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("failed to read B2 response: %w", readErr)
+	}
+	if len(body) > maxB2ResponseBytes {
+		return nil, errors.New("B2 response exceeds 1 MiB")
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("failed to close B2 response: %w", closeErr)
+	}
+
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	return resp, nil
+}
+
+type b2HTTPClientTransport struct {
+	client *http.Client
+}
+
+func (t b2HTTPClientTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return t.client.Do(req)
+}
+
+func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey string) (*b2client.Client, string, error) {
+	baseTransport := http.DefaultTransport
+	if transport, ok := baseTransport.(*http.Transport); ok {
+		baseTransport = transport.Clone()
+	}
+
+	httpClient := &http.Client{
+		Transport:     boundedResponseTransport{base: baseTransport},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Timeout:       b2HTTPTimeout,
+	}
+
+	// Blazer accepts a transport rather than an HTTP client, so adapt the bounded client here.
+	accountInfo := new(b2client.InMemoryAccountInfo)
+	client, err := b2client.NewClient(ctx, applicationKeyID, applicationKey,
+		b2client.Transport(b2HTTPClientTransport{client: httpClient}), b2client.WithAccountInfo(accountInfo))
+	if err != nil {
+		return nil, "", err
+	}
+	auth, ok := accountInfo.AuthData()
+	if !ok || auth.AccountID == "" {
+		return nil, "", errors.New("B2 authorization response is missing the account id")
+	}
+	return client, auth.AccountID, nil
+}
+
+// Call this to set a new b2client in the backend. The caller holds b.lock.
+func (b *backblazeB2Backend) newB2Client(ctx context.Context, applicationKeyID string, applicationKey string) error {
+	client, accountID, err := newB2APIClient(ctx, applicationKeyID, applicationKey)
+
+	if err != nil {
+		b.Logger().Error("Error getting new b2 client", "error", err)
+		return err
+	}
+
+	b.client = client
+	b.accountID = accountID
+	return nil
+}
+
+// Convenience function to get the b2client
+func (b *backblazeB2Backend) getB2Client(ctx context.Context, s logical.Storage) (*b2client.Client, error) {
+	b.lock.Lock()
+	defer b.lock.Unlock()
+	return b.getB2ClientLocked(ctx, s)
+}
+
+func (b *backblazeB2Backend) getB2ClientAndAccountID(ctx context.Context, s logical.Storage) (*b2client.Client, string, error) {
+	b.lock.Lock()
+	defer b.lock.Unlock()
+	client, err := b.getB2ClientLocked(ctx, s)
+	return client, b.accountID, err
+}
+
+// getB2ClientLocked is getB2Client for a caller that holds b.lock.
+func (b *backblazeB2Backend) getB2ClientLocked(ctx context.Context, s logical.Storage) (*b2client.Client, error) {
+	if b.client != nil {
+		return b.client, nil
+	}
+
+	// We don't have a current client, look up the id and key
+	// from the current configuration and create a new client
+
+	b.Logger().Info("Getting new b2 client, fetching config")
+	c, err := b.getConfig(ctx, s)
+	if err != nil {
+		b.Logger().Error("Error fetching configuration to make new b2client", "error", err)
+		return nil, err
+	}
+
+	if c == nil {
+		return nil, errors.New("backend is not configured: write config first")
+	}
+
+	if c.ApplicationKeyId == "" {
+		b.Logger().Error("KeyID not set when trying to create new client")
+		return nil, err
+	}
+
+	if c.ApplicationKey == "" {
+		b.Logger().Error("Key not set when trying to create new client")
+		return nil, err
+	}
+
+	if err := b.newB2Client(ctx, c.ApplicationKeyId, c.ApplicationKey); err != nil {
+		return nil, err
+	}
+
+	return b.client, nil
+}
