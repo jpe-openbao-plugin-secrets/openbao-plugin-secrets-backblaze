@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/openbao/openbao/sdk/v2/framework"
 	"github.com/openbao/openbao/sdk/v2/logical"
@@ -18,6 +19,8 @@ type backblazeB2Config struct {
 	ApplicationKeyId        string `json:"application_key_id"`
 	ApplicationKey          string `json:"application_key"`
 	PendingApplicationKeyID string `json:"pending_application_key_id,omitempty"`
+	Address                 string `json:"address,omitempty"`
+	CACert                  string `json:"ca_cert,omitempty"`
 }
 
 // Define the CRU functions for the config path
@@ -50,6 +53,14 @@ func (b *backblazeB2Backend) pathConfigCRUD() *framework.Path {
 					Sensitive: true,
 				},
 			},
+			"address": {
+				Type:        framework.TypeString,
+				Description: "Base URL of the Backblaze B2 API, when it is not the public one. It has to start with https://",
+			},
+			"ca_cert": {
+				Type:        framework.TypeString,
+				Description: "PEM certificates to trust for the API instead of the system's. Optional.",
+			},
 		},
 
 		Operations: map[logical.Operation]framework.OperationHandler{
@@ -65,6 +76,8 @@ func (b *backblazeB2Backend) pathConfigCRUD() *framework.Path {
 						Fields: map[string]*framework.FieldSchema{
 							"application_key_id":         {Type: framework.TypeString, Description: "Backblaze B2 application key id"},
 							"pending_application_key_id": {Type: framework.TypeString, Description: "Backblaze B2 application key id awaiting deletion"},
+							"address":                    {Type: framework.TypeString, Description: "Base URL of the Backblaze B2 API, when one is set"},
+							"ca_cert":                    {Type: framework.TypeString, Description: "PEM certificates trusted for the API, when set"},
 						},
 					}},
 					http.StatusNoContent: {{Description: "No configuration is stored."}},
@@ -137,6 +150,12 @@ func (b *backblazeB2Backend) pathConfigRead(ctx context.Context, req *logical.Re
 	if config.PendingApplicationKeyID != "" {
 		data["pending_application_key_id"] = config.PendingApplicationKeyID
 	}
+	if config.Address != "" {
+		data["address"] = config.Address
+	}
+	if config.CACert != "" {
+		data["ca_cert"] = config.CACert
+	}
 	return &logical.Response{Data: data}, nil
 }
 
@@ -176,8 +195,18 @@ func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.R
 			config.PendingApplicationKeyID = activeID
 		}
 
+		if address, ok := data.GetOk("address"); ok {
+			config.Address = address.(string)
+		}
+		if caCert, ok := data.GetOk("ca_cert"); ok {
+			config.CACert = caCert.(string)
+		}
+
 		if config.ApplicationKeyId == "" || config.ApplicationKey == "" {
 			return errors.New("both application_key_id and application_key must be set")
+		}
+		if config.Address != "" && !strings.HasPrefix(config.Address, "https://") {
+			return errors.New("address has to start with https://")
 		}
 
 		entry, err := logical.StorageEntryJSON(configStoragePath, config)

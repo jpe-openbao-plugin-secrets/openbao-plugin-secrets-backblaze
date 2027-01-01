@@ -76,6 +76,20 @@ func TestConfig(t *testing.T) {
 			assert.NoError(t, err)
 		})
 
+		t.Run("Update Configuration - address without https", func(t *testing.T) {
+			err := testConfigUpdate(b, reqStorage, map[string]any{"address": "http://b2.invalid"})
+			assert.ErrorContains(t, err, "https://")
+		})
+
+		t.Run("Update Configuration - address and ca_cert", func(t *testing.T) {
+			assert.NoError(t, testConfigUpdate(b, reqStorage, map[string]any{"address": "https://b2.invalid", "ca_cert": "no certificate"}))
+			assert.NoError(t, testConfigRead(b, reqStorage, map[string]any{
+				"application_key_id": "updated_application_key_id", "address": "https://b2.invalid", "ca_cert": "no certificate",
+			}))
+			_, _, err := newB2APIClient(context.Background(), "id", "key", "https://b2.invalid", "no certificate")
+			assert.ErrorContains(t, err, "holds no certificate")
+		})
+
 		t.Run("Delete Configuration - pass", func(t *testing.T) {
 			err := testConfigDelete(b, reqStorage)
 			assert.NoError(t, err)

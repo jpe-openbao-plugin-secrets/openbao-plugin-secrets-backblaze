@@ -5,6 +5,8 @@ package backblaze
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -60,10 +62,20 @@ func (t b2HTTPClientTransport) RoundTrip(req *http.Request) (*http.Response, err
 	return t.client.Do(req)
 }
 
-func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey string) (*b2client.Client, string, error) {
+// newB2APIClient logs in at Backblaze, or at address when it is set. caCert replaces the system's certificates when it is set.
+func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey, address, caCert string) (*b2client.Client, string, error) {
+	var pool *x509.CertPool
+	if caCert != "" {
+		pool = x509.NewCertPool()
+		if !pool.AppendCertsFromPEM([]byte(caCert)) {
+			return nil, "", errors.New("ca_cert holds no certificate")
+		}
+	}
 	baseTransport := http.DefaultTransport
 	if transport, ok := baseTransport.(*http.Transport); ok {
-		baseTransport = transport.Clone()
+		transport = transport.Clone()
+		transport.TLSClientConfig = &tls.Config{RootCAs: pool}
+		baseTransport = transport
 	}
 
 	httpClient := &http.Client{
@@ -74,8 +86,11 @@ func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey string
 
 	// Blazer accepts a transport rather than an HTTP client, so adapt the bounded client here.
 	accountInfo := new(b2client.InMemoryAccountInfo)
-	client, err := b2client.NewClient(ctx, applicationKeyID, applicationKey,
-		b2client.Transport(b2HTTPClientTransport{client: httpClient}), b2client.WithAccountInfo(accountInfo))
+	opts := []b2client.ClientOption{b2client.Transport(b2HTTPClientTransport{client: httpClient}), b2client.WithAccountInfo(accountInfo)}
+	if address != "" {
+		opts = append(opts, b2client.APIBase(address))
+	}
+	client, err := b2client.NewClient(ctx, applicationKeyID, applicationKey, opts...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -87,8 +102,8 @@ func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey string
 }
 
 // Call this to set a new b2client in the backend. The caller holds b.lock.
-func (b *backblazeB2Backend) newB2Client(ctx context.Context, applicationKeyID string, applicationKey string) error {
-	client, accountID, err := newB2APIClient(ctx, applicationKeyID, applicationKey)
+func (b *backblazeB2Backend) newB2Client(ctx context.Context, c *backblazeB2Config) error {
+	client, accountID, err := newB2APIClient(ctx, c.ApplicationKeyId, c.ApplicationKey, c.Address, c.CACert)
 
 	if err != nil {
 		b.Logger().Error("Error getting new b2 client", "error", err)
@@ -144,7 +159,7 @@ func (b *backblazeB2Backend) getB2ClientLocked(ctx context.Context, s logical.St
 		return nil, err
 	}
 
-	if err := b.newB2Client(ctx, c.ApplicationKeyId, c.ApplicationKey); err != nil {
+	if err := b.newB2Client(ctx, c); err != nil {
 		return nil, err
 	}
 

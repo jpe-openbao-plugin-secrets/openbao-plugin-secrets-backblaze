@@ -114,7 +114,7 @@ func TestCredentialAcceptedThenRevoked(t *testing.T) {
 	if !ok || key == "" {
 		t.Fatal("issued key was missing")
 	}
-	if _, _, err := newB2APIClient(context.Background(), keyID, key); err != nil {
+	if _, _, err := newB2APIClient(context.Background(), keyID, key, "", ""); err != nil {
 		t.Fatal("Backblaze rejected the issued key")
 	}
 
@@ -135,7 +135,7 @@ func TestCredentialAcceptedThenRevoked(t *testing.T) {
 			t.Fatal("Backblaze did not refuse the revoked key within 60 seconds")
 		}
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
-		_, _, err := newB2APIClient(ctx, keyID, key)
+		_, _, err := newB2APIClient(ctx, keyID, key, "", "")
 		cancel()
 		if err != nil {
 			status, _ := base.Code(err)
