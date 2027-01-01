@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/openbao/openbao/sdk/v2/framework"
@@ -55,7 +56,7 @@ func (b *backblazeB2Backend) pathConfigCRUD() *framework.Path {
 			},
 			"address": {
 				Type:        framework.TypeString,
-				Description: "Base URL of the Backblaze B2 API, when it is not the public one. It has to start with https://",
+				Description: "Base URL of the Backblaze B2 API, when it is not the public one: https, without user, query, fragment or dot segment.",
 			},
 			"ca_cert": {
 				Type:        framework.TypeString,
@@ -205,8 +206,15 @@ func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.R
 		if config.ApplicationKeyId == "" || config.ApplicationKey == "" {
 			return errors.New("both application_key_id and application_key must be set")
 		}
-		if config.Address != "" && !strings.HasPrefix(config.Address, "https://") {
-			return errors.New("address has to start with https://")
+		config.Address = strings.TrimSuffix(config.Address, "/")
+		// The login appends its path to the address: a query, a fragment or a dot segment would change where it
+		// goes, and a user would show in every config read.
+		if u, err := url.Parse(config.Address); config.Address != "" && (err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil ||
+			strings.ContainsAny(config.Address, "?#") || strings.TrimSuffix(u.JoinPath().Path, "/") != u.Path) {
+			return errors.New("address has to be an https:// URL without user, query, fragment or dot segment")
+		}
+		if _, err := certPool(config.CACert); err != nil {
+			return err
 		}
 
 		entry, err := logical.StorageEntryJSON(configStoragePath, config)

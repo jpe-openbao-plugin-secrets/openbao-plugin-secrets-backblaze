@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -62,14 +63,37 @@ func (t b2HTTPClientTransport) RoundTrip(req *http.Request) (*http.Response, err
 	return t.client.Do(req)
 }
 
+var errCACert = errors.New("ca_cert has to hold PEM certificates and nothing else")
+
+// certPool returns the certificates of caCert, or nil, which stands for the system's, when it is empty.
+// A config read returns ca_cert: anything but a certificate, such as a private key pasted along, is refused.
+func certPool(caCert string) (*x509.CertPool, error) {
+	if caCert == "" {
+		return nil, nil
+	}
+	pool, found := x509.NewCertPool(), false
+	for rest := []byte(caCert); len(bytes.TrimSpace(rest)) > 0; found = true {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil || block.Type != "CERTIFICATE" {
+			return nil, errCACert
+		}
+		certificate, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, errCACert
+		}
+		pool.AddCert(certificate)
+	}
+	if !found {
+		return nil, errCACert
+	}
+	return pool, nil
+}
+
 // newB2APIClient logs in at Backblaze, or at address when it is set. caCert replaces the system's certificates when it is set.
 func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey, address, caCert string) (*b2client.Client, string, error) {
-	var pool *x509.CertPool
-	if caCert != "" {
-		pool = x509.NewCertPool()
-		if !pool.AppendCertsFromPEM([]byte(caCert)) {
-			return nil, "", errors.New("ca_cert holds no certificate")
-		}
+	pool, err := certPool(caCert)
+	if err != nil {
+		return nil, "", err
 	}
 	baseTransport := http.DefaultTransport
 	if transport, ok := baseTransport.(*http.Transport); ok {
