@@ -35,6 +35,27 @@ bao plugin register -sha256="$(sha256sum openbao-plugin-secrets-backblaze | cut 
 bao secrets enable -path=backblaze -default-lease-ttl=1h -max-lease-ttl=24h openbao-plugin-secrets-backblaze
 ```
 
+### Upgrade
+
+Read the release notes, and check the signature and the file as for an installation. Then give the new program its own file name
+in the plugin directory, register it with its version, and point the mount at that version:
+
+```sh
+version="v<version>"
+install -m 0755 openbao-plugin-secrets-backblaze "<plugin directory>/openbao-plugin-secrets-backblaze-$version"
+bao plugin register -sha256="$(sha256sum openbao-plugin-secrets-backblaze | cut -d' ' -f1)" \
+  -command="openbao-plugin-secrets-backblaze-$version" -version="$version" secret openbao-plugin-secrets-backblaze
+bao secrets tune -plugin-version="$version" backblaze
+bao plugin reload -plugin openbao-plugin-secrets-backblaze
+bao secrets list -detailed
+```
+
+`-version` has to be the version that the program reports, or OpenBao refuses the registration. The mount changes to the new
+program with the reload, and the list then shows the same version twice. The configuration, the roles and the leases stay.
+
+With several OpenBao nodes, copy the program to the plugin directory of every node before you register it, and run the reload on
+every node. See the OpenBao guide [Upgrading plugins](https://openbao.org/docs/guides/upgrade/plugins/).
+
 ## Usage
 
 Configure the engine with an application key that has `writeKeys`, `listKeys` and `deleteKeys`, and `listBuckets` too when a
@@ -70,8 +91,7 @@ See [API paths and examples](docs/api.md) and [provider permissions](docs/permis
 the management key's required capabilities.
 
 `writeKeys` [grants full access to the Backblaze B2 account](https://www.backblaze.com/docs/cloud-storage-application-key-capabilities).
-So the engine's key, and every key of a role with `writeKeys`, is as strong as the account. Give the right to write `config`
-and `roles/*` to administrators only, and give everybody else `creds/<name>`.
+So the engine's key, and every key of a role with `writeKeys`, is as strong as the account.
 
 Backblaze gets an expiry with every key: the maximum lease time of the mount, or `max_ttl` when that is shorter. So a key
 ends there even when OpenBao cannot delete it. A lease whose key is already gone ends without an error.
@@ -83,6 +103,19 @@ End all leases before `config` moves to another account; revocation through a di
 each key still ends at its Backblaze expiry.
 
 Leave `B2_LOG_LEVEL` unset for the plugin: from level 2 the Backblaze client logs its requests and answers, with keys redacted.
+
+### Policy of a caller
+
+A caller needs `read` on the one role it uses, and nothing else of this engine:
+
+```hcl
+path "backblaze/creds/reader" {
+  capabilities = ["read"]
+}
+```
+
+Give the right to write `config` and `roles/*` to administrators only. The `default` policy of OpenBao already
+lets a caller renew its own lease.
 
 ## Contributing
 
