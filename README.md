@@ -50,7 +50,7 @@ bao read backblaze/creds/reader
 
 | Path | Operations | Result |
 | --- | --- | --- |
-| `config` | read, create, update, delete | The active key id and any pending deletion id; never the key |
+| `config` | read, create, update, delete | The active key id, any pending deletion id, and `address` and `ca_cert` when set; never the key |
 | `config/rotate-root` | write | Replaces the engine key and finishes any pending old-key deletion first |
 | `roles` | list | Names of the roles |
 | `roles/<name>` | read, create, update, delete | What a key may do and how long it lives |
@@ -86,8 +86,9 @@ Leave `B2_LOG_LEVEL` unset for the plugin: from level 2 the Backblaze client log
 
 ## Contributing
 
-Run `go vet ./...` and `go test -race ./...`. The tests use a local stand-in for Backblaze and need no account. The engine
-is not tested against Backblaze itself. Keep the difference from upstream small, so its newer versions are easy to take over.
+Run `go vet ./...`, `golangci-lint run ./...` and `go test -race ./...`. The tests use a local stand-in for Backblaze and
+need no account. `nix develop` gives Go, the linter and `bao`; with `BAO_TEST_BINARY=bao` the tests also run the engine on
+three OpenBao nodes. The engine is not tested against Backblaze itself. Keep the difference from upstream small, so its newer versions are easy to take over.
 
 ## License
 

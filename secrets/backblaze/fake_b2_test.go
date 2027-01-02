@@ -5,6 +5,7 @@ package backblaze
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"maps"
@@ -49,6 +50,41 @@ type fakeB2 struct {
 	failOnce      map[string]int
 	hidden        string // id of a key that is not in the list
 	oversizedCall string
+	server        sync.Mutex // held while the fake answers as a server
+	apiURL        string     // where the login answer sends the next calls
+}
+
+func newFakeB2() *fakeB2 {
+	return &fakeB2{
+		keys: map[string]fakeKey{"key-000": {ID: "key-000", Secret: "secret-000", Name: "engine",
+			Capabilities: []string{"writeKeys", "listKeys", "deleteKeys", "listBuckets"}}},
+		accountID: "account",
+		failOnce:  map[string]int{},
+		apiURL:    "https://b2.invalid",
+	}
+}
+
+// newFakeServer serves a fakeB2 with TLS and returns it with its address and its certificate.
+func newFakeServer(t *testing.T) (*fakeB2, string, string) {
+	t.Helper()
+	f := newFakeB2()
+	server := httptest.NewTLSServer(f)
+	t.Cleanup(server.Close)
+	f.apiURL = server.URL
+	return f, server.URL, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+}
+
+func (f *fakeB2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.server.Lock()
+	defer f.server.Unlock()
+	f.serve(w, r)
+}
+
+// issued counts the keys beside the engine's own.
+func (f *fakeB2) issued() int {
+	f.server.Lock()
+	defer f.server.Unlock()
+	return len(f.keys) - 1
 }
 
 func (f *fakeB2) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -59,7 +95,7 @@ func (f *fakeB2) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
+func (f *fakeB2) serve(w http.ResponseWriter, r *http.Request) {
 	call := path.Base(r.URL.Path)
 	if call == f.oversizedCall && f.oversizedCall != "" {
 		w.WriteHeader(http.StatusOK)
@@ -68,7 +104,7 @@ func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 	}
 	fail := func(status int, code string) {
 		w.WriteHeader(status)
-		fmt.Fprintf(w, `{"status":%d,"code":%q,"message":%q}`, status, code, code)
+		_, _ = fmt.Fprintf(w, `{"status":%d,"code":%q,"message":%q}`, status, code, code)
 	}
 	if status, ok := f.failOnce[call]; ok {
 		delete(f.failOnce, call)
@@ -110,7 +146,7 @@ func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 			return
 		}
 		out(map[string]any{"accountId": f.accountID, "authorizationToken": "token-" + id, "apiInfo": map[string]any{
-			"storageApi": map[string]any{"apiUrl": "https://b2.invalid", "downloadUrl": "https://b2.invalid"}}})
+			"storageApi": map[string]any{"apiUrl": f.apiURL, "downloadUrl": f.apiURL}}})
 	case "b2_create_key":
 		f.made++
 		k := in.fakeKey
@@ -158,12 +194,7 @@ func (f *fakeB2) serve(w *httptest.ResponseRecorder, r *http.Request) {
 // newFakeEnv gives a configured backend whose requests all end in a fakeB2.
 func newFakeEnv(t *testing.T) (*fakeB2, func(op logical.Operation, path string, data map[string]any) (*logical.Response, error), *testCloudEnv) {
 	t.Helper()
-	fake := &fakeB2{
-		keys: map[string]fakeKey{"key-000": {ID: "key-000", Secret: "secret-000", Name: "engine",
-			Capabilities: []string{"writeKeys", "listKeys", "deleteKeys", "listBuckets"}}},
-		accountID: "account",
-		failOnce:  map[string]int{},
-	}
+	fake := newFakeB2()
 	real := http.DefaultTransport
 	http.DefaultTransport = fake
 	t.Cleanup(func() { http.DefaultTransport = real })
@@ -186,14 +217,17 @@ func newFakeEnv(t *testing.T) (*fakeB2, func(op logical.Operation, path string, 
 func TestB2RequiresHTTPS(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, "http://b2.invalid", nil)
 	require.NoError(t, err)
-	_, err = (boundedResponseTransport{base: &fakeB2{}}).RoundTrip(req)
+	resp, err := (boundedResponseTransport{base: &fakeB2{}}).RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	require.ErrorContains(t, err, "HTTPS")
 }
 
 func TestB2RefusesRedirect(t *testing.T) {
 	fake, _, env := newFakeEnv(t)
 	fake.redirect = true
-	_, _, err := newB2APIClient(env.Context, env.ApplicationKeyID, env.ApplicationKey)
+	_, _, err := newB2APIClient(env.Context, env.ApplicationKeyID, env.ApplicationKey, "", "")
 	require.Error(t, err)
 	require.False(t, fake.redirect)
 }
@@ -507,7 +541,9 @@ func TestReadDuringRotateRoot(t *testing.T) {
 	time.Sleep(100 * time.Millisecond) // time for a rotation that does not wait for the login
 	close(goOn)
 	require.NoError(t, <-rotated)
-	<-read // it can meet the deleted key; the next one must not
+	if err := <-read; err != nil {
+		t.Logf("the read during the rotation met the deleted key: %v", err) // the next one must not
+	}
 	_, err := do(logical.ReadOperation, "creds/test-role", nil)
 	require.NoError(t, err)
 }

@@ -77,7 +77,7 @@ func backend(version string) *backblazeB2Backend {
 	}
 
 	if version != "" {
-		b.Backend.RunningVersion = fmt.Sprintf("v%s", version)
+		b.RunningVersion = fmt.Sprintf("v%s", version)
 	}
 
 	b.client = (*b2client.Client)(nil)

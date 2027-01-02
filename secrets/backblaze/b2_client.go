@@ -5,6 +5,9 @@ package backblaze
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -60,10 +63,47 @@ func (t b2HTTPClientTransport) RoundTrip(req *http.Request) (*http.Response, err
 	return t.client.Do(req)
 }
 
-func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey string) (*b2client.Client, string, error) {
+var errCACert = errors.New("ca_cert has to hold PEM certificates and nothing else")
+
+// certPool returns the certificates of caCert, or nil, which stands for the system's, when it is empty.
+// A config read returns ca_cert: anything but a certificate, such as a private key pasted along, is refused.
+func certPool(caCert string) (*x509.CertPool, error) {
+	if caCert == "" {
+		return nil, nil
+	}
+	pool, found := x509.NewCertPool(), false
+	for rest := []byte(caCert); len(bytes.TrimSpace(rest)) > 0; found = true {
+		// Decode skips what stands before a block.
+		if !bytes.HasPrefix(bytes.TrimSpace(rest), []byte("-----BEGIN CERTIFICATE-----")) {
+			return nil, errCACert
+		}
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil || block.Type != "CERTIFICATE" {
+			return nil, errCACert
+		}
+		certificate, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, errCACert
+		}
+		pool.AddCert(certificate)
+	}
+	if !found {
+		return nil, errCACert
+	}
+	return pool, nil
+}
+
+// newB2APIClient logs in at Backblaze, or at address when it is set. caCert replaces the system's certificates when it is set.
+func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey, address, caCert string) (*b2client.Client, string, error) {
+	pool, err := certPool(caCert)
+	if err != nil {
+		return nil, "", err
+	}
 	baseTransport := http.DefaultTransport
 	if transport, ok := baseTransport.(*http.Transport); ok {
-		baseTransport = transport.Clone()
+		transport = transport.Clone()
+		transport.TLSClientConfig = &tls.Config{RootCAs: pool}
+		baseTransport = transport
 	}
 
 	httpClient := &http.Client{
@@ -74,8 +114,11 @@ func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey string
 
 	// Blazer accepts a transport rather than an HTTP client, so adapt the bounded client here.
 	accountInfo := new(b2client.InMemoryAccountInfo)
-	client, err := b2client.NewClient(ctx, applicationKeyID, applicationKey,
-		b2client.Transport(b2HTTPClientTransport{client: httpClient}), b2client.WithAccountInfo(accountInfo))
+	opts := []b2client.ClientOption{b2client.Transport(b2HTTPClientTransport{client: httpClient}), b2client.WithAccountInfo(accountInfo)}
+	if address != "" {
+		opts = append(opts, b2client.APIBase(address))
+	}
+	client, err := b2client.NewClient(ctx, applicationKeyID, applicationKey, opts...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -87,8 +130,8 @@ func newB2APIClient(ctx context.Context, applicationKeyID, applicationKey string
 }
 
 // Call this to set a new b2client in the backend. The caller holds b.lock.
-func (b *backblazeB2Backend) newB2Client(ctx context.Context, applicationKeyID string, applicationKey string) error {
-	client, accountID, err := newB2APIClient(ctx, applicationKeyID, applicationKey)
+func (b *backblazeB2Backend) newB2Client(ctx context.Context, c *backblazeB2Config) error {
+	client, accountID, err := newB2APIClient(ctx, c.ApplicationKeyId, c.ApplicationKey, c.Address, c.CACert)
 
 	if err != nil {
 		b.Logger().Error("Error getting new b2 client", "error", err)
@@ -144,7 +187,7 @@ func (b *backblazeB2Backend) getB2ClientLocked(ctx context.Context, s logical.St
 		return nil, err
 	}
 
-	if err := b.newB2Client(ctx, c.ApplicationKeyId, c.ApplicationKey); err != nil {
+	if err := b.newB2Client(ctx, c); err != nil {
 		return nil, err
 	}
 
