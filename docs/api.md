@@ -13,8 +13,9 @@ Fields for `create` and `update`:
 - `address` (string, optional): base URL of the B2 API, if not the public one; an `https://` URL without user, query, fragment, percent sign or dot segment
 - `ca_cert` (string, optional): PEM certificates, and nothing else, to trust for the API instead of the system's
 
-An `update` keeps the value of a field that is left out. The engine ends leases with the key stored here, so end them before
-you delete the configuration; without it a key lives until its expiry at Backblaze.
+An `update` keeps the value of a field that is left out. A change of `address` or `ca_cert` needs `application_key` in
+the same request. The engine ends leases with the key stored here, so end them before you delete the configuration; without it a
+key lives until its expiry at Backblaze.
 
 Read returns `application_key_id`, and `address` and `ca_cert` when they are set. The application key is never returned by a
 config read.

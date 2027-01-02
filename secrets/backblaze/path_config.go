@@ -56,11 +56,11 @@ func (b *backblazeB2Backend) pathConfigCRUD() *framework.Path {
 			},
 			"address": {
 				Type:        framework.TypeString,
-				Description: "Base URL of the Backblaze B2 API, when it is not the public one: https, without user, query, fragment, percent sign or dot segment.",
+				Description: "Base URL of the Backblaze B2 API, when it is not the public one: https, without user, query, fragment, percent sign or dot segment. A change needs application_key in the same request.",
 			},
 			"ca_cert": {
 				Type:        framework.TypeString,
-				Description: "PEM certificates to trust for the API instead of the system's. Optional.",
+				Description: "PEM certificates to trust for the API instead of the system's. Optional. A change needs application_key in the same request.",
 			},
 		},
 
@@ -183,6 +183,7 @@ func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.R
 			config = new(backblazeB2Config)
 		}
 
+		stored := *config
 		activeID := config.ApplicationKeyId
 		if applicationKeyID, ok := data.GetOk("application_key_id"); ok {
 			config.ApplicationKeyId = applicationKeyID.(string)
@@ -215,6 +216,9 @@ func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.R
 		}
 		if _, err := certPool(config.CACert); err != nil {
 			return err
+		}
+		if _, ok := data.GetOk("application_key"); !ok && (config.Address != stored.Address || config.CACert != stored.CACert) {
+			return errors.New("a change of address or ca_cert needs application_key in the same request")
 		}
 
 		entry, err := logical.StorageEntryJSON(configStoragePath, config)
