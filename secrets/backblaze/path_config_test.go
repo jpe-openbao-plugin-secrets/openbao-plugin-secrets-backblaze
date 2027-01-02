@@ -81,7 +81,7 @@ func TestConfig(t *testing.T) {
 		t.Run("Update Configuration - address that is no plain https URL", func(t *testing.T) {
 			for _, address := range []string{
 				"http://b2.invalid", "https://", "https://b2.invalid?q=1", "https://b2.invalid?", "https://b2.invalid#f", "https://b2.invalid#",
-				"https://b2.invalid/a/../b", "https://user:password@b2.invalid",
+				"https://b2.invalid/a/../b", "https://b2.invalid/%2e%2e/x", "https://user:password@b2.invalid",
 			} {
 				assert.ErrorContains(t, testConfigUpdate(b, reqStorage, map[string]any{"address": address}), "https:// URL", address)
 			}
@@ -89,7 +89,7 @@ func TestConfig(t *testing.T) {
 
 		t.Run("Update Configuration - ca_cert that holds more than certificates", func(t *testing.T) {
 			_, _, caCert := newFakeServer(t)
-			for _, bad := range []string{"no certificate", " ", caCert + string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("no key")}))} {
+			for _, bad := range []string{"no certificate", " ", "text before\n" + caCert, caCert + string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("no key")}))} {
 				assert.ErrorContains(t, testConfigUpdate(b, reqStorage, map[string]any{"ca_cert": bad}), "PEM certificates")
 			}
 		})
@@ -106,6 +106,11 @@ func TestConfig(t *testing.T) {
 			pool, err := certPool(caCert)
 			assert.NoError(t, err)
 			assert.True(t, pool.Equal(only))
+		})
+
+		t.Run("Update Configuration - empty address and ca_cert clear both", func(t *testing.T) {
+			assert.NoError(t, testConfigUpdate(b, reqStorage, map[string]any{"address": "", "ca_cert": ""}))
+			assert.NoError(t, testConfigRead(b, reqStorage, map[string]any{"application_key_id": "updated_application_key_id"}))
 		})
 
 		t.Run("Delete Configuration - pass", func(t *testing.T) {

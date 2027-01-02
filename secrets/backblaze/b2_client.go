@@ -73,6 +73,10 @@ func certPool(caCert string) (*x509.CertPool, error) {
 	}
 	pool, found := x509.NewCertPool(), false
 	for rest := []byte(caCert); len(bytes.TrimSpace(rest)) > 0; found = true {
+		// Decode skips what stands before a block.
+		if !bytes.HasPrefix(bytes.TrimSpace(rest), []byte("-----BEGIN CERTIFICATE-----")) {
+			return nil, errCACert
+		}
 		var block *pem.Block
 		if block, rest = pem.Decode(rest); block == nil || block.Type != "CERTIFICATE" {
 			return nil, errCACert

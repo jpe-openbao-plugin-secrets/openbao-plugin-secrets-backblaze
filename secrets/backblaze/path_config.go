@@ -56,7 +56,7 @@ func (b *backblazeB2Backend) pathConfigCRUD() *framework.Path {
 			},
 			"address": {
 				Type:        framework.TypeString,
-				Description: "Base URL of the Backblaze B2 API, when it is not the public one: https, without user, query, fragment or dot segment.",
+				Description: "Base URL of the Backblaze B2 API, when it is not the public one: https, without user, query, fragment, percent sign or dot segment.",
 			},
 			"ca_cert": {
 				Type:        framework.TypeString,
@@ -207,11 +207,11 @@ func (b *backblazeB2Backend) pathConfigWrite(ctx context.Context, req *logical.R
 			return errors.New("both application_key_id and application_key must be set")
 		}
 		config.Address = strings.TrimSuffix(config.Address, "/")
-		// The login appends its path to the address: a query, a fragment or a dot segment would change where it
+		// The login appends its path to the address: a query, a fragment or a dot segment, also an escaped one, would change where it
 		// goes, and a user would show in every config read.
 		if u, err := url.Parse(config.Address); config.Address != "" && (err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil ||
-			strings.ContainsAny(config.Address, "?#") || strings.TrimSuffix(u.JoinPath().Path, "/") != u.Path) {
-			return errors.New("address has to be an https:// URL without user, query, fragment or dot segment")
+			strings.ContainsAny(config.Address, "?#%") || strings.TrimSuffix(u.JoinPath().Path, "/") != u.Path) {
+			return errors.New("address has to be an https:// URL without user, query, fragment, percent sign or dot segment")
 		}
 		if _, err := certPool(config.CACert); err != nil {
 			return err

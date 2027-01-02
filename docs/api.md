@@ -10,7 +10,7 @@ Fields for `create` and `update`:
 
 - `application_key_id` (string, required on `create`)
 - `application_key` (string, required on `create`)
-- `address` (string, optional): base URL of the B2 API when it is not the public one; an `https://` URL without user, query, fragment or dot segment
+- `address` (string, optional): base URL of the B2 API, if not the public one; an `https://` URL without user, query, fragment, percent sign or dot segment
 - `ca_cert` (string, optional): PEM certificates, and nothing else, to trust for the API instead of the system's
 
 An `update` keeps the value of a field that is left out. The engine ends leases with the key stored here, so end them before
